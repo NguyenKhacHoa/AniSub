@@ -1,23 +1,22 @@
 'use client';
 
-import React, { useEffect, useRef, useTransition } from 'react';
+import React, { useEffect, useRef, useState, useTransition } from 'react';
 import {
   Search,
-  Radio,
   X,
-  Compass,
-  Clapperboard,
-  Film,
   RefreshCw,
   Sparkles,
   ArrowUpDown,
-  EyeOff,
+  SlidersHorizontal,
+  ChevronDown,
+  Flame,
+  FolderKanban,
+  ListOrdered,
   Loader2,
+  Check,
 } from 'lucide-react';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
-import { Button } from '@/components/ui/button';
-import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   CINEMA_FORMAT_STYLES,
   getCategoryBadgeStyle,
@@ -32,7 +31,6 @@ import {
 
 interface CommandHubProps {
   viewMode: WorkspaceViewMode;
-  onChangeViewMode: (mode: WorkspaceViewMode) => void;
   searchQuery: string;
   onChangeSearch: (value: string) => void;
   videoType: VideoTypeFilter;
@@ -42,6 +40,10 @@ interface CommandHubProps {
   genreFilter: GenreFilter;
   onChangeGenreFilter: (genre: GenreFilter) => void;
   availableCategories?: UserCategoryItem[];
+  selectedChannelCount?: number;
+  queueCount?: number;
+  onOpenVault?: () => void;
+  onOpenQueue?: () => void;
   cinemaFormatFilter?: CinemaFormatFilter;
   onChangeCinemaFormatFilter?: (fmt: CinemaFormatFilter) => void;
   theatricalCategory?: TheatricalCategoryFilter;
@@ -51,7 +53,6 @@ interface CommandHubProps {
   onChangeSortBy?: (sort: SortOption) => void;
   onlyUnwatched?: boolean;
   onToggleOnlyUnwatched?: (checked: boolean) => void;
-  isRealtimeConnected?: boolean;
   totalMatchingVideos: number;
   exploreKeywords?: string[];
   isLoadingExplore?: boolean;
@@ -62,7 +63,7 @@ interface CommandHubProps {
 
 const CINEMA_FORMAT_PILLS: Array<{ value: CinemaFormatFilter; label: string }> =
   [
-    { value: 'all', label: 'Tất cả định dạng' },
+    { value: 'all', label: 'Tất cả' },
     { value: 'Anime / Hoạt hình', label: 'Anime / Hoạt hình' },
     { value: 'Phim Người Đóng', label: 'Phim Người Đóng' },
   ];
@@ -81,17 +82,21 @@ const THEATRICAL_CATEGORY_PILLS: Array<{
   { value: 'Tâm lý', label: 'Tâm lý' },
 ];
 
-const SORT_OPTIONS: Array<{ value: SortOption; label: string }> = [
+const DROPDOWN_SORT_OPTIONS: Array<{ value: SortOption; label: string }> = [
   { value: 'newest', label: 'Mới nhất' },
-  { value: 'hot', label: '🔥 Phim Hot' },
   { value: 'most_viewed', label: 'Xem nhiều nhất' },
   { value: 'longest', label: 'Dài nhất' },
-  { value: 'title_asc', label: 'Tên A-Z' },
+  { value: 'title_asc', label: 'Tên A–Z' },
+];
+
+const VIDEO_TYPE_OPTIONS: Array<{ value: VideoTypeFilter; label: string }> = [
+  { value: 'all', label: 'Tất cả' },
+  { value: 'episode', label: 'Phim Bộ' },
+  { value: 'full_movie', label: 'Phim Full' },
 ];
 
 export function CommandHub({
   viewMode,
-  onChangeViewMode,
   searchQuery,
   onChangeSearch,
   videoType,
@@ -101,6 +106,10 @@ export function CommandHub({
   genreFilter,
   onChangeGenreFilter,
   availableCategories = [],
+  selectedChannelCount = 0,
+  queueCount = 0,
+  onOpenVault,
+  onOpenQueue,
   cinemaFormatFilter = 'all',
   onChangeCinemaFormatFilter,
   theatricalCategory = 'all',
@@ -110,7 +119,6 @@ export function CommandHub({
   onChangeSortBy,
   onlyUnwatched = false,
   onToggleOnlyUnwatched,
-  isRealtimeConnected = true,
   totalMatchingVideos,
   exploreKeywords = [],
   isLoadingExplore = false,
@@ -119,6 +127,10 @@ export function CommandHub({
   onTriggerDeltaSync,
 }: CommandHubProps) {
   const searchRef = useRef<HTMLInputElement>(null);
+  const sortMenuRef = useRef<HTMLDivElement>(null);
+  const filterMenuRef = useRef<HTMLDivElement>(null);
+  const [sortOpen, setSortOpen] = useState(false);
+  const [filterOpen, setFilterOpen] = useState(false);
   const [isFilterPending, startFilterTransition] = useTransition();
 
   useEffect(() => {
@@ -127,219 +139,203 @@ export function CommandHub({
         e.preventDefault();
         searchRef.current?.focus();
       }
+      if (e.key === 'Escape') {
+        setSortOpen(false);
+        setFilterOpen(false);
+      }
+    }
+    function handleOutsideClick(e: MouseEvent) {
+      if (
+        sortMenuRef.current &&
+        !sortMenuRef.current.contains(e.target as Node)
+      ) {
+        setSortOpen(false);
+      }
+      if (
+        filterMenuRef.current &&
+        !filterMenuRef.current.contains(e.target as Node)
+      ) {
+        setFilterOpen(false);
+      }
     }
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    document.addEventListener('mousedown', handleOutsideClick);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      document.removeEventListener('mousedown', handleOutsideClick);
+    };
   }, []);
 
   const isExplore = viewMode === 'explore';
   const isTheatrical = viewMode === 'theatrical';
-  const isSubscribedSpace = !isExplore && !isTheatrical;
+  const isEmptyNewUserSubscribed =
+    viewMode === 'cinema' && selectedChannelCount === 0;
+
+  const activeSortLabel =
+    DROPDOWN_SORT_OPTIONS.find((o) => o.value === sortBy)?.label ?? 'Mới nhất';
+
+  const activeFilterCount =
+    (isTheatrical
+      ? (theatricalCategory !== 'all' ? 1 : 0) + (onlyUnwatched ? 1 : 0)
+      : (videoType !== 'all' ? 1 : 0) +
+        (onlyUnwatched ? 1 : 0) +
+        (showTrailers ? 1 : 0));
 
   return (
     <section
-      aria-label="Command Hub — Thanh điều khiển và lọc nhanh"
-      className="flex flex-col gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5 sm:p-4"
+      aria-label="Command Hub — Thanh tìm kiếm và lọc nhanh"
+      className="flex flex-col gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 sm:px-4 sm:py-3.5"
     >
-      {/* Hàng 1: Chuyển 3 Không gian chính ngang hàng (Đã đăng ký | Khám phá | Phim Chiếu Rạp) + Tìm kiếm (Ctrl+K) */}
-      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
-        <div className="flex flex-1 flex-wrap items-center gap-2.5">
-          {/* Chuyển 3 Không gian Rạp Chiếu ngang hàng */}
-          <div
-            role="group"
-            aria-label="Chuyển không gian rạp chiếu"
-            className="inline-flex h-10 flex-wrap items-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-1"
-          >
+      {/* Hàng 1: Ô tìm kiếm rộng rãi trung tâm + Cụm thao tác nhanh gọn ở góc phải (Kho Kênh, Hàng đợi, Sync) */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="relative min-w-[220px] flex-1 max-w-2xl">
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-[var(--text-secondary)]" />
+          <Input
+            ref={searchRef}
+            type="search"
+            value={searchQuery}
+            onChange={(e) => onChangeSearch(e.target.value)}
+            placeholder={
+              isTheatrical
+                ? 'Tìm phim chiếu rạp, tên phim, kênh...'
+                : isExplore
+                  ? 'Tìm trong video đề xuất...'
+                  : 'Tìm nhanh tên phim, tập hoặc kênh đăng ký...'
+            }
+            aria-label="Tìm kiếm nhanh phim hoặc kênh"
+            className="h-10 w-full rounded-xl border-[var(--border-subtle)] bg-[var(--bg-canvas)] pl-10 pr-16 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]"
+          />
+          {searchQuery ? (
             <button
               type="button"
-              onClick={() => onChangeViewMode('cinema')}
-              aria-pressed={isSubscribedSpace}
-              className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors cursor-pointer ${
-                isSubscribedSpace
-                  ? 'bg-[var(--accent-primary)] text-[var(--accent-foreground)]'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
+              onClick={() => onChangeSearch('')}
+              aria-label="Xóa từ khóa tìm kiếm"
+              className="absolute right-2.5 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] cursor-pointer"
             >
-              <Film className="size-3.5" />
-              <span>Đã đăng ký</span>
+              <X className="size-3.5" />
             </button>
-            <button
-              type="button"
-              onClick={() => onChangeViewMode('explore')}
-              aria-pressed={isExplore}
-              className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors cursor-pointer ${
-                isExplore
-                  ? 'bg-[var(--accent-primary)] text-[var(--accent-foreground)]'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              <Compass className="size-3.5" />
-              <span>Khám phá</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeViewMode('theatrical')}
-              aria-pressed={isTheatrical}
-              className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors cursor-pointer ${
-                isTheatrical
-                  ? 'bg-[var(--accent-primary)] text-[var(--accent-foreground)]'
-                  : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              <Clapperboard className="size-3.5" />
-              <span>Phim Chiếu Rạp</span>
-            </button>
-          </div>
-
-          {/* Ô tìm kiếm nhanh Ctrl+K */}
-          <div className="relative min-w-[200px] flex-1 sm:max-w-xs">
-            <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[var(--text-secondary)]" />
-            <Input
-              ref={searchRef}
-              type="search"
-              value={searchQuery}
-              onChange={(e) => onChangeSearch(e.target.value)}
-              placeholder={
-                isTheatrical
-                  ? 'Tìm phim chiếu rạp, tên phim, kênh...'
-                  : 'Tìm nhanh phim hoặc kênh...'
-              }
-              aria-label="Tìm kiếm nhanh phim hoặc kênh"
-              className="h-10 w-full rounded-xl border-[var(--border-subtle)] bg-[var(--bg-canvas)] pl-9 pr-16 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]"
-            />
-            {searchQuery ? (
-              <button
-                type="button"
-                onClick={() => onChangeSearch('')}
-                aria-label="Xóa từ khóa tìm kiếm"
-                className="absolute right-2.5 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] cursor-pointer"
-              >
-                <X className="size-3.5" />
-              </button>
-            ) : (
-              <kbd className="pointer-events-none absolute right-2.5 top-1/2 hidden -translate-y-1/2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--text-secondary)] sm:inline-block">
-                Ctrl + K
-              </kbd>
-            )}
-          </div>
+          ) : (
+            <kbd className="pointer-events-none absolute right-3 top-1/2 hidden -translate-y-1/2 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--text-secondary)] sm:inline-block">
+              Ctrl + K
+            </kbd>
+          )}
         </div>
 
-        {/* Cụm phải: Theo đúng từng không gian */}
-        {isExplore ? (
-          <div className="flex flex-wrap items-center gap-2.5">
-            <Button
+        {/* Cụm thao tác nhanh góc phải */}
+        <div className="flex items-center gap-2">
+          {onOpenVault && (
+            <button
               type="button"
-              variant="outline"
+              onClick={onOpenVault}
+              title="Mở Kho Kênh Đăng Ký"
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent-primary)]/50 hover:bg-[var(--bg-elevated)] cursor-pointer"
+            >
+              <FolderKanban className="size-3.5 text-[var(--accent-primary)]" />
+              <span className="hidden sm:inline">Kho Kênh</span>
+              {selectedChannelCount > 0 && (
+                <span className="rounded-md bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-[var(--text-secondary)]">
+                  {selectedChannelCount}
+                </span>
+              )}
+            </button>
+          )}
+
+          {onOpenQueue && (
+            <button
+              type="button"
+              onClick={onOpenQueue}
+              title={
+                queueCount > 0
+                  ? `Mở Hàng đợi phát (${queueCount} video)`
+                  : 'Hàng đợi phát đang trống'
+              }
+              className={`inline-flex h-10 items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-colors cursor-pointer ${
+                queueCount > 0
+                  ? 'border-[var(--accent-primary)]/50 bg-[var(--accent-soft)] text-[var(--accent-primary)] hover:opacity-90'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <ListOrdered className="size-3.5" />
+              <span className="hidden sm:inline">Hàng đợi</span>
+              {queueCount > 0 && (
+                <span className="rounded-md bg-[var(--accent-primary)] px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-[var(--accent-foreground)]">
+                  {queueCount}
+                </span>
+              )}
+            </button>
+          )}
+
+          {isExplore ? (
+            <button
+              type="button"
               disabled={isLoadingExplore}
               onClick={onRefreshExplore}
-              className="h-10 rounded-xl border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+              title="Làm mới gợi ý khám phá"
+              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent-primary)]/50 hover:bg-[var(--bg-elevated)] disabled:opacity-60 cursor-pointer"
             >
               <RefreshCw
-                className={`mr-1.5 size-3.5 text-[var(--accent-primary)] ${
+                className={`size-3.5 text-[var(--accent-primary)] ${
                   isLoadingExplore ? 'animate-spin' : ''
                 }`}
               />
-              <span>
-                {isLoadingExplore ? 'Đang săn kênh mới...' : 'Làm mới gợi ý'}
-              </span>
-            </Button>
-          </div>
-        ) : isTheatrical ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 text-xs font-medium text-amber-600 dark:text-amber-300">
-              <Clapperboard className="size-3.5 shrink-0 text-amber-500 dark:text-amber-400" />
-              <span>65–165 phút • Anime &amp; Người Đóng • Không Kinh Dị</span>
-            </span>
-          </div>
-        ) : (
-          <div className="flex flex-wrap items-center justify-between gap-2.5 lg:justify-end">
-            <div className="hidden h-10 items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 text-xs font-medium xl:inline-flex">
-              <Radio
-                className={`size-3.5 ${
-                  isRealtimeConnected
-                    ? 'text-emerald-500 dark:text-emerald-400 animate-pulse'
-                    : 'text-[var(--text-secondary)]'
-                }`}
-              />
-              <span className="text-[var(--text-primary)]">WebSub Live</span>
-            </div>
-
-            <Tabs
-              value={videoType}
-              onValueChange={(val) =>
-                startFilterTransition(() =>
-                  onChangeVideoType(val as VideoTypeFilter),
-                )
-              }
-            >
-              <TabsList className="h-10 rounded-xl bg-[var(--bg-canvas)] p-1">
-                <TabsTrigger
-                  value="all"
-                  className="rounded-lg px-3 text-xs font-medium data-[state=active]:bg-[var(--accent-primary)] data-[state=active]:text-[var(--accent-foreground)] cursor-pointer"
-                >
-                  Tất cả
-                </TabsTrigger>
-                <TabsTrigger
-                  value="episode"
-                  className="rounded-lg px-3 text-xs font-medium data-[state=active]:bg-[var(--accent-primary)] data-[state=active]:text-[var(--accent-foreground)] cursor-pointer"
-                >
-                  Phim Bộ
-                </TabsTrigger>
-                <TabsTrigger
-                  value="full_movie"
-                  className="rounded-lg px-3 text-xs font-medium data-[state=active]:bg-[var(--accent-primary)] data-[state=active]:text-[var(--accent-foreground)] cursor-pointer"
-                >
-                  Phim Full
-                </TabsTrigger>
-              </TabsList>
-            </Tabs>
-
-            <label className="flex h-10 items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--text-secondary)] cursor-pointer">
-              <span>Hiện Trailer</span>
-              <Switch
-                checked={showTrailers}
-                onCheckedChange={onToggleTrailers}
-                aria-label="Hiện Trailer"
-              />
-            </label>
-          </div>
-        )}
+              <span>{isLoadingExplore ? 'Đang tìm...' : 'Làm mới'}</span>
+            </button>
+          ) : (
+            onTriggerDeltaSync && (
+              <button
+                type="button"
+                disabled={isDeltaSyncing}
+                onClick={onTriggerDeltaSync}
+                title={
+                  isTheatrical
+                    ? 'Quét & xác minh thêm Phim Chiếu Rạp mới từ YouTube'
+                    : 'Đồng bộ nhanh video mới từ các kênh đang bật'
+                }
+                className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent-primary)]/50 hover:bg-[var(--bg-elevated)] disabled:opacity-60 cursor-pointer"
+              >
+                <RefreshCw
+                  className={`size-3.5 text-[var(--accent-primary)] ${
+                    isDeltaSyncing ? 'animate-spin' : ''
+                  }`}
+                />
+                <span>{isDeltaSyncing ? 'Đang sync...' : 'Sync'}</span>
+              </button>
+            )
+          )}
+        </div>
       </div>
 
-      {/* Hàng 2: Thanh lọc phụ theo đúng ngữ cảnh từng không gian (không lặp lại Phim Chiếu Rạp) */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
-        {isExplore ? (
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--ai-accent)]">
-              <Sparkles className="size-3.5" />
-              <span>Từ khóa đúng gu:</span>
-            </span>
-            {exploreKeywords.length > 0 ? (
-              exploreKeywords.map((kw) => (
-                <span
-                  key={kw}
-                  className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs text-[var(--text-primary)]"
-                >
-                  {kw}
-                </span>
-              ))
-            ) : (
-              <span className="text-xs text-[var(--text-secondary)]">
-                Đang học từ lịch sử xem & Like YouTube của bạn...
+      {/* Hàng 2: 1 thanh công cụ lọc duy nhất (ẩn hoàn toàn khi user mới có Kho Kênh = 0 ở tab Đã đăng ký) */}
+      {!isEmptyNewUserSubscribed && (
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-[var(--border-subtle)] pt-3">
+          {/* BÊN TRÁI: Thể loại động của user + nút nổi bật 🔥 Phim Hot (hoặc định dạng rạp / từ khóa khám phá) */}
+          {isExplore ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--ai-accent)]">
+                <Sparkles className="size-3.5" />
+                <span>Từ khóa hợp gu:</span>
               </span>
-            )}
-          </div>
-        ) : isTheatrical ? (
-          <div className="flex flex-1 flex-col gap-2.5">
-            {/* Nhóm 1: Định dạng Phim Chiếu Rạp (Anime / Hoạt hình | Phim Người Đóng) */}
+              {exploreKeywords.length > 0 ? (
+                exploreKeywords.map((kw) => (
+                  <span
+                    key={kw}
+                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs text-[var(--text-primary)]"
+                  >
+                    {kw}
+                  </span>
+                ))
+              ) : (
+                <span className="text-xs text-[var(--text-secondary)]">
+                  Đang học từ lịch sử xem &amp; Like YouTube...
+                </span>
+              )}
+            </div>
+          ) : isTheatrical ? (
             <div
               role="group"
               aria-label="Lọc định dạng Phim Chiếu Rạp"
-              className="flex flex-wrap items-center gap-2"
+              className="flex flex-wrap items-center gap-1.5"
             >
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
-                Định dạng:
-              </span>
               {CINEMA_FORMAT_PILLS.map((pill) => {
                 const active = cinemaFormatFilter === pill.value;
                 const style =
@@ -366,263 +362,277 @@ export function CommandHub({
                   </button>
                 );
               })}
-            </div>
 
-            {/* Nhóm 2: Thể loại an toàn & Sắp xếp + Chưa xem */}
+              {onChangeSortBy && (
+                <button
+                  type="button"
+                  aria-pressed={sortBy === 'hot'}
+                  onClick={() =>
+                    startFilterTransition(() =>
+                      onChangeSortBy(sortBy === 'hot' ? 'newest' : 'hot'),
+                    )
+                  }
+                  className={`inline-flex h-8 items-center gap-1 rounded-lg border px-3 text-xs font-semibold transition-colors cursor-pointer ${
+                    sortBy === 'hot'
+                      ? 'border-orange-500/60 bg-orange-500/15 text-orange-500 dark:text-orange-300 ring-1 ring-orange-500/40'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-orange-500/40 hover:text-orange-400'
+                  }`}
+                >
+                  <Flame className="size-3.5 shrink-0" />
+                  <span>Phim Hot</span>
+                </button>
+              )}
+            </div>
+          ) : (
             <div
               role="group"
-              aria-label="Lọc thể loại Phim Chiếu Rạp"
-              className="flex flex-wrap items-center gap-2"
+              aria-label="Lọc theo thể loại"
+              className="flex flex-wrap items-center gap-1.5"
             >
-              <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
-                Thể loại:
-              </span>
-              {THEATRICAL_CATEGORY_PILLS.map((pill) => {
-                const active = theatricalCategory === pill.value;
+              <button
+                type="button"
+                aria-pressed={genreFilter === 'all'}
+                onClick={() =>
+                  startFilterTransition(() => onChangeGenreFilter('all'))
+                }
+                className={`inline-flex h-8 items-center rounded-lg border px-3 text-xs font-medium transition-colors cursor-pointer ${
+                  genreFilter === 'all'
+                    ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--accent-foreground)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                Tất cả
+              </button>
+
+              {availableCategories.map((cat) => {
+                const active = genreFilter === cat.name;
+                const style = getCategoryBadgeStyle(cat.name, cat.color);
                 return (
                   <button
-                    key={pill.value}
+                    key={cat.id || cat.name}
                     type="button"
                     aria-pressed={active}
                     onClick={() =>
                       startFilterTransition(() =>
-                        onChangeTheatricalCategory?.(pill.value),
+                        onChangeGenreFilter(active ? 'all' : cat.name),
                       )
                     }
                     className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors cursor-pointer ${
                       active
-                        ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--accent-foreground)]'
+                        ? `${style.badgeClass} ring-1 ring-current`
                         : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
                     }`}
                   >
-                    <span>{pill.label}</span>
+                    <span className={`size-2 rounded-full ${style.dotClass}`} />
+                    <span>{cat.name}</span>
                   </button>
                 );
               })}
 
-              {/* Bộ chọn Sắp xếp nhanh (Mới nhất / Dài nhất / Tên A-Z) */}
               {onChangeSortBy && (
-                <div
-                  role="group"
-                  aria-label="Sắp xếp danh sách phim"
-                  className="inline-flex h-8 items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5"
-                >
-                  <ArrowUpDown className="mx-1.5 size-3.5 shrink-0 text-[var(--text-secondary)]" />
-                  {SORT_OPTIONS.map((opt) => {
-                    const active = sortBy === opt.value;
-                    return (
-                      <button
-                        key={opt.value}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() =>
-                          startFilterTransition(() =>
-                            onChangeSortBy(active ? 'shuffle' : opt.value),
-                          )
-                        }
-                        className={`h-6 rounded-md px-2 text-xs font-medium transition-colors cursor-pointer ${
-                          active
-                            ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-xs'
-                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              {/* Nút lọc nhanh Chưa xem */}
-              {onToggleOnlyUnwatched && (
                 <button
                   type="button"
-                  aria-pressed={onlyUnwatched}
+                  aria-pressed={sortBy === 'hot'}
                   onClick={() =>
                     startFilterTransition(() =>
-                      onToggleOnlyUnwatched(!onlyUnwatched),
+                      onChangeSortBy(sortBy === 'hot' ? 'newest' : 'hot'),
                     )
                   }
-                  title="Ẩn các phim đã xem xong (>= 90%)"
-                  className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors cursor-pointer ${
-                    onlyUnwatched
-                      ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
-                      : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
+                  className={`inline-flex h-8 items-center gap-1 rounded-lg border px-3 text-xs font-semibold transition-colors cursor-pointer ${
+                    sortBy === 'hot'
+                      ? 'border-orange-500/60 bg-orange-500/15 text-orange-500 dark:text-orange-300 ring-1 ring-orange-500/40'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-orange-500/40 hover:text-orange-400'
                   }`}
                 >
-                  <EyeOff className="size-3.5 shrink-0" />
-                  <span>Chưa xem</span>
+                  <Flame className="size-3.5 shrink-0" />
+                  <span>Phim Hot</span>
                 </button>
               )}
             </div>
-          </div>
-        ) : (
-          <div
-            role="group"
-            aria-label="Bộ lọc danh sách phim"
-            className="flex flex-wrap items-center gap-2"
-          >
-            {(() => {
-              const dynamicPills: Array<{
-                value: GenreFilter;
-                label: string;
-                color?: string | null;
-              }> = [
-                { value: 'all', label: 'Tất cả thể loại', color: null },
-                ...availableCategories.map((cat) => ({
-                  value: cat.name as GenreFilter,
-                  label: cat.name,
-                  color: cat.color,
-                })),
-              ];
-              return dynamicPills.map((pill) => {
-                const active = genreFilter === pill.value;
-                const style =
-                  pill.value !== 'all'
-                    ? getCategoryBadgeStyle(pill.label, pill.color)
-                    : null;
+          )}
 
-                return (
-                  <button
-                    key={pill.value}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() =>
-                      startFilterTransition(() =>
-                        onChangeGenreFilter(pill.value),
-                      )
-                    }
-                    className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors cursor-pointer ${
-                      active
-                        ? style
-                          ? `${style.badgeClass} ring-1 ring-current`
-                          : 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--accent-foreground)]'
-                        : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    {style && (
-                      <span
-                        className={`size-2 rounded-full ${style.dotClass}`}
-                      />
-                    )}
-                    <span>{pill.label}</span>
-                  </button>
-                );
-              });
-            })()}
+          {/* BÊN PHẢI: 2 nút Dropdown gọn gàng (Sắp xếp ▾ | Bộ lọc ▾) + Bộ đếm nhẹ */}
+          <div className="flex items-center gap-2">
+            {isFilterPending && (
+              <Loader2 className="size-3.5 animate-spin text-[var(--accent-primary)]" />
+            )}
 
-            {/* Bộ chọn Sắp xếp nhanh (Mới nhất / Dài nhất / Tên A-Z) */}
-            {onChangeSortBy && (
-              <div
-                role="group"
-                aria-label="Sắp xếp danh sách phim"
-                className="inline-flex h-8 items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-0.5"
-              >
-                <ArrowUpDown className="mx-1.5 size-3.5 shrink-0 text-[var(--text-secondary)]" />
-                {SORT_OPTIONS.map((opt) => {
-                  const active = sortBy === opt.value;
-                  return (
-                    <button
-                      key={opt.value}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() =>
-                        startFilterTransition(() =>
-                          onChangeSortBy(active ? 'shuffle' : opt.value),
-                        )
-                      }
-                      className={`h-6 rounded-md px-2 text-xs font-medium transition-colors cursor-pointer ${
-                        active
-                          ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] shadow-xs'
-                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  );
-                })}
+            {!isExplore && onChangeSortBy && (
+              <div className="relative" ref={sortMenuRef}>
+                <button
+                  type="button"
+                  aria-expanded={sortOpen}
+                  onClick={() => {
+                    setFilterOpen(false);
+                    setSortOpen((prev) => !prev);
+                  }}
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium text-[var(--text-primary)] transition-colors hover:bg-[var(--bg-elevated)] cursor-pointer"
+                >
+                  <ArrowUpDown className="size-3.5 text-[var(--text-secondary)]" />
+                  <span className="hidden sm:inline text-[var(--text-secondary)]">
+                    Sắp xếp:
+                  </span>
+                  <span>{activeSortLabel}</span>
+                  <ChevronDown className="size-3.5 text-[var(--text-secondary)]" />
+                </button>
+
+                {sortOpen && (
+                  <div className="absolute right-0 top-10 z-40 w-44 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-1.5 shadow-xl">
+                    {DROPDOWN_SORT_OPTIONS.map((opt) => {
+                      const active = sortBy === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => {
+                            startFilterTransition(() =>
+                              onChangeSortBy(opt.value),
+                            );
+                            setSortOpen(false);
+                          }}
+                          className={`flex w-full items-center justify-between rounded-lg px-2.5 py-2 text-xs font-medium transition-colors cursor-pointer ${
+                            active
+                              ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                              : 'text-[var(--text-primary)] hover:bg-[var(--bg-surface)]'
+                          }`}
+                        >
+                          <span>{opt.label}</span>
+                          {active && <Check className="size-3.5" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
 
-            {/* Nút lọc nhanh Chưa xem (ẩn phim đã xem >= 90%) */}
-            {onToggleOnlyUnwatched && (
-              <button
-                type="button"
-                aria-pressed={onlyUnwatched}
-                onClick={() =>
-                  startFilterTransition(() =>
-                    onToggleOnlyUnwatched(!onlyUnwatched),
-                  )
-                }
-                title="Ẩn các phim hoặc bộ phim đã xem xong (>= 90%)"
-                className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors cursor-pointer ${
-                  onlyUnwatched
-                    ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
-                    : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                <EyeOff className="size-3.5 shrink-0" />
-                <span>Chưa xem</span>
-              </button>
+            {!isExplore && (
+              <div className="relative" ref={filterMenuRef}>
+                <button
+                  type="button"
+                  aria-expanded={filterOpen}
+                  onClick={() => {
+                    setSortOpen(false);
+                    setFilterOpen((prev) => !prev);
+                  }}
+                  className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors cursor-pointer ${
+                    activeFilterCount > 0
+                      ? 'border-[var(--accent-primary)]/55 bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
+                  }`}
+                >
+                  <SlidersHorizontal className="size-3.5" />
+                  <span>Bộ lọc</span>
+                  {activeFilterCount > 0 && (
+                    <span className="rounded-full bg-[var(--accent-primary)] px-1.5 py-0.2 text-[10px] font-bold tabular-nums text-[var(--accent-foreground)]">
+                      {activeFilterCount}
+                    </span>
+                  )}
+                  <ChevronDown className="size-3.5 opacity-75" />
+                </button>
+
+                {filterOpen && (
+                  <div className="absolute right-0 top-10 z-40 flex w-64 flex-col gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 shadow-xl">
+                    {isTheatrical ? (
+                      <div>
+                        <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
+                          Thể loại chiếu rạp
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {THEATRICAL_CATEGORY_PILLS.map((pill) => {
+                            const active = theatricalCategory === pill.value;
+                            return (
+                              <button
+                                key={pill.value}
+                                type="button"
+                                onClick={() =>
+                                  startFilterTransition(() =>
+                                    onChangeTheatricalCategory?.(pill.value),
+                                  )
+                                }
+                                className={`rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
+                                  active
+                                    ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--accent-foreground)]'
+                                    : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                                }`}
+                              >
+                                {pill.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ) : (
+                      <div>
+                        <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--text-secondary)]">
+                          Định dạng phim
+                        </p>
+                        <div className="grid grid-cols-3 gap-1 rounded-lg bg-[var(--bg-canvas)] p-1">
+                          {VIDEO_TYPE_OPTIONS.map((opt) => {
+                            const active = videoType === opt.value;
+                            return (
+                              <button
+                                key={opt.value}
+                                type="button"
+                                onClick={() =>
+                                  startFilterTransition(() =>
+                                    onChangeVideoType(opt.value),
+                                  )
+                                }
+                                className={`rounded-md py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                                  active
+                                    ? 'bg-[var(--accent-primary)] text-[var(--accent-foreground)]'
+                                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="flex flex-col gap-2.5 border-t border-[var(--border-subtle)] pt-2.5">
+                      {onToggleOnlyUnwatched && (
+                        <label className="flex items-center justify-between gap-2 text-xs font-medium text-[var(--text-primary)] cursor-pointer">
+                          <span>Chỉ hiện phim chưa xem</span>
+                          <Switch
+                            checked={onlyUnwatched}
+                            onCheckedChange={(checked) =>
+                              startFilterTransition(() =>
+                                onToggleOnlyUnwatched(checked),
+                              )
+                            }
+                            aria-label="Chỉ hiện phim chưa xem"
+                          />
+                        </label>
+                      )}
+
+                      {!isTheatrical && (
+                        <label className="flex items-center justify-between gap-2 text-xs font-medium text-[var(--text-primary)] cursor-pointer">
+                          <span>Hiện Trailer</span>
+                          <Switch
+                            checked={showTrailers}
+                            onCheckedChange={onToggleTrailers}
+                            aria-label="Hiện Trailer"
+                          />
+                        </label>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
             )}
+
+            <span className="hidden text-xs tabular-nums text-[var(--text-secondary)] md:inline">
+              {isTheatrical
+                ? `${totalMatchingVideos}/${totalTheatricalCount ?? totalMatchingVideos} phim`
+                : `${totalMatchingVideos} mục`}
+            </span>
           </div>
-        )}
-
-        <div className="flex items-center gap-2.5">
-          {isFilterPending && (
-            <Loader2 className="size-3.5 animate-spin text-[var(--accent-primary)]" />
-          )}
-          {!isExplore && onTriggerDeltaSync && (
-            <button
-              type="button"
-              disabled={isDeltaSyncing}
-              onClick={onTriggerDeltaSync}
-              title={
-                isTheatrical
-                  ? 'Quét & xác minh thêm Phim Chiếu Rạp mới từ YouTube'
-                  : 'Quét nhanh 10 video mới nhất của các kênh đang bật'
-              }
-              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent-primary)]/50 hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] disabled:opacity-60 cursor-pointer"
-            >
-              <RefreshCw
-                className={`size-3.5 text-[var(--accent-primary)] ${
-                  isDeltaSyncing ? 'animate-spin' : ''
-                }`}
-              />
-              <span>
-                {isDeltaSyncing
-                  ? isTheatrical
-                    ? 'Đang săn phim rạp...'
-                    : 'Đang quét tập mới...'
-                  : 'Cập nhật tập mới'}
-              </span>
-            </button>
-          )}
-
-          <span className="text-xs tabular-nums text-[var(--text-secondary)]">
-            {isTheatrical ? (
-              <>
-                Đang hiển thị{' '}
-                <strong className="font-semibold text-[var(--text-primary)]">
-                  {totalMatchingVideos}
-                </strong>{' '}
-                / Tổng{' '}
-                <strong className="font-semibold text-[var(--text-primary)]">
-                  {totalTheatricalCount ?? totalMatchingVideos}
-                </strong>{' '}
-                phim chiếu rạp
-              </>
-            ) : (
-              <>
-                <strong className="font-semibold text-[var(--text-primary)]">
-                  {totalMatchingVideos}
-                </strong>{' '}
-                {isExplore ? 'video đề xuất' : 'khe phim sẵn sàng'}
-              </>
-            )}
-          </span>
         </div>
-      </div>
+      )}
     </section>
   );
 }

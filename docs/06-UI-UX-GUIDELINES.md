@@ -12,21 +12,25 @@ Toàn bộ trải nghiệm rạp chiếu phim được hợp nhất trên **1 m�
 - **Desktop / Tablet (`md` trở lên):** Thanh nổi cạnh trái rộng `64px` (có nút mở rộng lên `224px`), bo góc `16px`, đặt trên nền `--bg-surface` với viền `--border-subtle`.
 - **Mobile (`< md`):** Tự động chuyển thành thanh **Bottom Bar** cố định dưới đáy màn hình (`h-16`, `pb-[env(safe-area-inset-bottom)]`).
 - **Thành phần bên trong:**
-  1. Logo **AniSub**: Bấm để tải lại toàn trang (`window.location.reload()` giúp PWA nhận ngay bản deploy Vercel mới nhất mà không cần đóng/mở lại app), đồng thời nếu không tích chọn sắp xếp nào (hoặc đang ở mặc định) thì liên tục đảo ngẫu nhiên (`shuffleSeed`) danh sách phim mỗi lần bấm. Bấm lại vào nút sắp xếp đang sáng cũng tự bỏ chọn để chuyển sang chế độ đảo ngẫu nhiên.
-  2. Chuyển không gian & chế độ xem: **Đã đăng ký (Rạp Phim)**, **Khám phá YouTube (Explore)**, **Đang Cày Dở**, **Xem sau (`{count}`)**, nút mở **Kho Kênh Đăng Ký**, và nút **Khiên Quản Trị** (dành riêng Admin).
-  3. Cụm chấm lọc nhanh 2 thể loại chuẩn: `Phim AI`, `HH2D`.
-  4. Cụm đáy: Nút **Đổi Theme** (chọn nhanh 4 bộ Theme) + nút **Tài khoản Google** (Avatar + tên thật, Popover quản lý Whitelist & Đăng xuất).
+  1. Logo **AniSub**: Bấm để tải lại toàn trang (`window.location.reload()` giúp PWA nhận ngay bản deploy Vercel mới nhất mà không cần đóng/mở lại app).
+  2. **Chỉ giữ đúng 2 nhóm điều hướng cốt lõi** (xóa bỏ hoàn toàn danh sách `THỂ LOẠI` ở cột trái để tránh lặp lại với thanh lọc ngang):
+     - *Nhóm 1 (Không gian xem phim):* **Đã đăng ký**, **Khám phá**, **Phim Chiếu Rạp**.
+     - *Nhóm 2 (Thư viện cá nhân):* **Đang cày dở**, **Xem sau (`{count}`)**, **Kho Kênh** (+ **Khiên Quản Trị** dành riêng Admin).
+  3. Cụm đáy: Nút **Đổi Theme** (chọn nhanh 4 bộ Theme) + nút **Tài khoản Google** (Avatar + tên thật, Popover quản lý Whitelist & Đăng xuất).
 
 ### 1.2. Không Gian Trung Tâm Biến Hình (Vùng A & Vùng B)
 - **Vùng A — Trạng thái 1 (`Command Hub`, khi chưa chọn video):**
-  - **Cụm chuyển 3 Không gian chính trên cùng (góc trái):** **`Đã đăng ký`** (`viewMode === 'cinema'`) | **`Khám phá`** (`viewMode === 'explore'`) | **`Phim Chiếu Rạp`** (`viewMode === 'theatrical'`, icon `Clapperboard`). Không gian **`Phim Chiếu Rạp`** hoạt động độc lập, bỏ qua hoàn toàn bộ lọc kênh Đã đăng ký.
-  - Ô tìm kiếm nhanh hỗ trợ phím tắt `Ctrl + K` / `⌘K`.
-  - Chỉ báo trạng thái kết nối `WebSub Live`, nút xoay **"Cập nhật tập mới"** (kích hoạt Smart Delta Sync khi ở `Đã đăng ký`, hoặc kích hoạt `/api/cinema/discover?force=true` khi ở `Phim Chiếu Rạp`) ngay cạnh bộ đếm phim.
-  - **Đã gỡ bỏ hoàn toàn sự trùng lặp:** Cụm tab định dạng bên phải khi ở `Đã đăng ký` chỉ gồm 3 nút: `Tất cả` | `Phim Bộ` | `Phim Full`. Thanh lọc con bên dưới khi ở `Đã đăng ký` chỉ gồm: `Tất cả thể loại` | `Phim AI` | `HH2D` (kèm công tắc `Hiện Trailer`, bộ chọn sắp xếp **`Mới nhất` | `🔥 Phim Hot` | `Xem nhiều nhất` | `Dài nhất` | `Tên A-Z`** và nút `Chưa xem`).
-  - **Thanh lọc con 2 nhóm riêng khi ở `Phim Chiếu Rạp` (`viewMode === 'theatrical'`):**
-    1. *Nhóm Định dạng rạp:* `Tất cả định dạng` | `Anime / Hoạt hình` | `Phim Người Đóng`.
-    2. *Nhóm Thể loại an toàn & Sắp xếp:* `Tất cả thể loại` | `Hành động` | `Phiêu lưu` | `Giả tưởng` | `Tình cảm` | `Viễn tưởng` | `Hài hước` | `Tâm lý`, cùng thanh sắp xếp (**`Mới nhất`** | **`🔥 Phim Hot`** | **`Xem nhiều nhất`** | **`Dài nhất`** | **`Tên A-Z`**) và nút **`Chưa xem`**, ẩn hoàn toàn các nút không liên quan như `Phim AI` hay `Phim Bộ`.
-  - **Thẻ Phim Chiếu Rạp & Tải Vô Tận (Unlimited Infinite Scroll):** Hiển thị đúng bộ đếm `Đang hiển thị X / Tổng Y phim chiếu rạp`, gắn badge định dạng thật trên mỗi thẻ (`Anime / Hoạt hình` hoặc `Phim Người Đóng`, không gắn cứng `HH2D`) kèm tối đa 2 tag thể loại phụ, nhãn độ hot **`🔥 Phim Hot` / `⭐ Đáng xem`**, thông số `{lượt xem} • {thời gian đăng}`, và tích hợp Cuộn vô tận (`IntersectionObserver`) + nút **"Tải thêm phim chiếu rạp"** để đào sâu tích lũy không giới hạn sang các trang YouTube tiếp theo.
+  - **Hàng trên (Header tối giản, không lặp lại 3 nút chuyển tab):** Ô tìm kiếm rộng rãi ở trung tâm (`Ctrl + K` / `⌘K`) và cụm thao tác nhanh gọn ở góc phải (`Kho Kênh`, `Hàng đợi`, `Sync`).
+  - **Hàng dưới (1 thanh công cụ lọc duy nhất — tự ẩn khi user mới có `Kho Kênh = 0` ở tab `Đã đăng ký`):**
+    - *Bên trái:* Các thẻ thể loại động từ `user_categories` (`Tất cả` + nhãn riêng của user) và nút nổi bật **`🔥 Phim Hot`** (hoặc định dạng `Tất cả | Anime / Hoạt hình | Phim Người Đóng` khi ở `Phim Chiếu Rạp`).
+    - *Bên phải:* Gom toàn bộ bộ lọc phụ vào **2 nút Dropdown gọn gàng**:
+      1. **`Sắp xếp: Mới nhất ▾`**: `Mới nhất`, `Xem nhiều nhất`, `Dài nhất`, `Tên A–Z`.
+      2. **`Bộ lọc ▾`**: chứa công tắc/chọn `Tất cả / Phim Bộ / Phim Full` (hoặc 7 thể loại an toàn khi ở `Phim Chiếu Rạp`), `Chỉ hiện phim chưa xem`, `Hiện Trailer`.
+  - **Thẻ Phim Sạch (`SeriesCard` & `MovieCard`):**
+    - Giảm tối đa nhãn dán đè lên poster: không gắn lặp badge `CHIẾU RẠP` trên mọi ảnh bìa; chỉ giữ badge thực sự cần thiết như `Tập 1–N` (cho Phim Bộ) hoặc `🔥 Hot`.
+    - Gộp thông tin phụ thành **1 dòng gọn** ngay dưới tiêu đề (`Tên kênh • Thể loại • Lượt xem • Thời gian đăng`), bỏ hàng viên thuốc màu tách riêng phía trên tiêu đề.
+    - Các nút phụ (`+ Hàng đợi`, `Xem sau`) ẩn mặc định, chỉ hiện mượt khi hover vào thẻ phim.
+  - **Empty State 2 bước gọn gàng cho User mới (`Kho Kênh = 0`):** Ẩn thanh lọc trống và hiển thị hướng dẫn 2 bước ở giữa màn hình (*"1. Mở Kho Kênh để chọn kênh YouTube yêu thích → 2. Tạo thể loại riêng cho rạp phim của bạn"*) kèm nút mở nhanh Kho Kênh.
   - **Thanh "Xem Tiếp" (`ContinueWatchingShelf`) & Lịch Công Chiếu (`UpcomingPremieresShelf`):** Hàng thẻ ngang tối đa 6 video xem dở (`> 30s`, `< 92%`) và thanh Lịch công chiếu (chỉ hiển thị khi có video `is_upcoming = true`, đếm ngược thời gian thực tới `scheduled_start_at`) ngay dưới Command Hub ở tab `Đã đăng ký`.
 - **Vùng A — Trạng thái 2 (`Theater Stage`, khi bấm vào một khe phim hoặc Thẻ Bộ Phim):**
   - Thiết kế bố cục 2 cột chuẩn rạp chiếu trên Desktop (`lg:grid-cols-12`, chiều cao cột phải khớp khung video, không làm trôi màn hình phim):
@@ -48,12 +52,11 @@ Toàn bộ trải nghiệm rạp chiếu phim được hợp nhất trên **1 m�
   - Tại không gian **Khám phá YouTube (`Explore`)**: gắn **Cuộn Vô Hạn (`IntersectionObserver` + `exploreSentinelRef`)** và nút dự phòng **"Khám phá thêm phim mới"** kèm nút **"+ Đăng ký kênh"** 1 chạm chuyển ngay sang **"Đã theo dõi"**.
 
 ### 1.3. Ngăn Kéo Quản Lý Kênh Trượt Ngang (`Slide-over Channel Vault Drawer`)
-- Trượt mượt từ cạnh phải vào (`500ms` vào / `350ms` ra) chiếm **75% chiều rộng màn hình** trên Desktop (`w-full lg:w-[75vw]`), làm mờ nền phía sau (`backdrop-blur-md`).
-- Chia 2 cột:
-  - *Cột trái:*
-    - Mục **"Gợi ý kênh Anime Bản Quyền Miễn Phí (Nhiều Movie Chiếu Rạp)"** với ô nhập `@handle` / URL kênh bất kỳ và nút **"Thêm nhanh"** 1 chạm cho 3 kênh chính hãng (**Muse Việt Nam** `@MuseVietNam`, **Ani-One Vietnam** `@AniOneVietnam`, **POPS Anime** `@POPSAnime`) để tự động phân giải Channel ID thật và đồng bộ video từ YouTube Data API v3.
-  - *Cột trái:* Danh sách kênh đồng bộ từ YouTube (kèm nút **`+ Quản lý thể loại`** trên header Drawer cho phép thêm/đổi tên/đổi màu/xóa nhãn tùy chỉnh của riêng từng user), nút tổng nổi bật **"Đồng bộ toàn bộ kho phim"**, nhãn trạng thái **`Tự động mỗi 3 giờ`** kèm mốc gần nhất & kế tiếp, nút bấm tay **"Đồng bộ kênh từ YouTube"** và nút **"Chạy lại chuẩn hóa phân loại"**.
-  - *Cột phải:* Danh sách kênh đang kích hoạt trên AniSub kèm cụm **Pill Thể Loại Động** sinh trực tiếp từ `user_categories` (0 nhãn = `Chung`, 1 nhãn = gán trực tiếp 0 tốn AI, >= 2 nhãn = kích hoạt Gemini AI phân loại giữa các nhãn đã chọn), nút **"Đồng bộ toàn bộ lịch sử tập"** và nút **"Quét AI lại"** riêng cho từng kênh đa nhãn.
+- Trượt mượt từ cạnh phải vào (`max-w-3xl`, `backdrop-blur-md`) với bố cục tối giản, thoáng mắt:
+  1. **Header đúng 1 hàng ngang duy nhất:** Tiêu đề **`Kho Kênh Đăng Ký`**, badge **`Sync mỗi 3h`**, nút **`Đồng bộ toàn bộ kho phim`**, nút **`Đồng bộ từ YouTube`** và nút đóng **`X`**.
+  2. **Thanh thể loại mảnh 1 dòng:** Hiển thị **`Thể loại của bạn:`** kèm các thẻ pill hiện có (nút `×` nhỏ khi hover để xóa) và nút **`+ Thêm thể loại`** mở Popover nhập tên + 8 chấm màu (kèm chip gợi ý cho user mới).
+  3. **1 thanh tìm kiếm & thêm kênh thống nhất:** Lọc nhanh danh sách khi gõ tên, và tự hiện nút **`+ Thêm kênh`** khi người dùng dán `@handle` hoặc URL kênh YouTube mới.
+  4. **1 danh sách thống nhất rộng rãi chia 3 Tab:** **`Tất cả kênh (N)`** | **`Đang kích hoạt (M)`** | **`Gợi ý kênh`** (chứa các kênh Anime bản quyền miễn phí). Khi gạt công tắc **Bật** một kênh, cụm chọn thể loại (`user_categories`) trượt mở ngay bên dưới tên kênh trên chính dòng đó kèm nút **`Đồng bộ tập`** & **`Quét AI`** nhỏ gọn.
 
 ### 1.5. Hệ Thống Phản Hồi Tải Toàn Cục & Cài Đặt Ứng Dụng PWA (Standalone App)
 - **Thanh tiến trình chuyển trang (`NextTopLoader` trong `src/app/layout.tsx`):** Màu `#14B8A6` (teal), cao `3px`, không hiển thị spinner góc màn hình, tự động kích hoạt khi điều hướng `<Link>` giữa `/`, `/admin`, `/login`.

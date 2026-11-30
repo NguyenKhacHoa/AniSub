@@ -2,11 +2,9 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Clapperboard,
   ListVideo,
   Play,
   Flame,
-  CheckCircle2,
   FolderKanban,
   Star,
   EyeOff,
@@ -26,7 +24,7 @@ import {
   type CinemaVideoItem,
   type SortOption,
 } from '@/types/workspace';
-import { isTheatricalSeries, type SeriesGroup } from '@/lib/series-parser';
+import type { SeriesGroup } from '@/lib/series-parser';
 import type { UserSeriesStatus } from '@/types/database';
 
 const PROGRESSIVE_WINDOW_STEP = 30;
@@ -138,46 +136,25 @@ const SeriesCard = React.memo(function SeriesCard({
             </div>
           </div>
 
-          {/* Badge góc trái: ⭐ Theo dõi / 🎬 CHIẾU RẠP / 🔥 Phim Hot / ⭐ Đáng xem / TẬP MỚI (nền đặc không blur nặng GPU) */}
-          <div className="absolute left-2 top-2 flex flex-wrap items-center gap-1 pr-2">
-            {isFollowing && (
-              <span className="inline-flex items-center gap-1 rounded-md bg-amber-500 px-1.5 py-0.5 text-[11px] font-bold text-black shadow-sm">
-                <Star className="size-3 fill-current" />
-                <span>THEO DÕI</span>
-              </span>
-            )}
-            {isTheatricalSeries(series) && (
-              <span className="inline-flex items-center gap-1 rounded-md border border-amber-400/50 bg-black/85 px-1.5 py-0.5 text-[11px] font-bold tracking-wide text-amber-300 shadow-sm">
-                <Clapperboard className="size-3 shrink-0 text-amber-400" />
-                <span>CHIẾU RẠP</span>
-              </span>
-            )}
-            {normalizeHotBadge(series.hotBadge) === 'Phim Hot' && (
-              <span className="inline-flex items-center gap-1 rounded-md border border-orange-400/60 bg-orange-600/95 px-1.5 py-0.5 text-[11px] font-bold tracking-wide text-white shadow-sm">
-                <Flame className="size-3 shrink-0 fill-current" />
-                <span>Phim Hot</span>
-              </span>
-            )}
-            {normalizeHotBadge(series.hotBadge) === 'Đáng xem' && (
-              <span className="inline-flex items-center gap-1 rounded-md border border-amber-400/50 bg-black/85 px-1.5 py-0.5 text-[11px] font-bold tracking-wide text-amber-300 shadow-sm">
-                <Star className="size-3 shrink-0 fill-current text-amber-400" />
-                <span>Đáng xem</span>
-              </span>
-            )}
-            {series.hasNewEpisode ? (
-              <span className="inline-flex items-center gap-1 rounded-md bg-[var(--accent-primary)] px-2 py-0.5 text-[11px] font-bold tracking-wide text-[var(--accent-foreground)] shadow-sm">
-                <Flame className="size-3 shrink-0" />
-                <span>TẬP MỚI</span>
-              </span>
-            ) : series.lastWatchedEpisode ? (
-              <span className="inline-flex items-center gap-1 rounded-md bg-black/80 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
-                <CheckCircle2 className="size-3 shrink-0" />
-                <span>Đã xem {series.lastWatchedEpisode.episodeLabel}</span>
-              </span>
-            ) : null}
-          </div>
+          {/* Badge góc trái tối giản: chỉ hiển thị 🔥 Hot hoặc ⭐ Theo dõi */}
+          {(isFollowing || normalizeHotBadge(series.hotBadge) === 'Phim Hot') && (
+            <div className="absolute left-2 top-2 flex items-center gap-1">
+              {isFollowing && (
+                <span className="inline-flex items-center gap-1 rounded-md bg-amber-500 px-1.5 py-0.5 text-[11px] font-bold text-black shadow-sm">
+                  <Star className="size-3 fill-current" />
+                  <span>Theo dõi</span>
+                </span>
+              )}
+              {normalizeHotBadge(series.hotBadge) === 'Phim Hot' && (
+                <span className="inline-flex items-center gap-1 rounded-md bg-orange-600/95 px-1.5 py-0.5 text-[11px] font-bold text-white shadow-sm">
+                  <Flame className="size-3 shrink-0 fill-current" />
+                  <span>Hot</span>
+                </span>
+              )}
+            </div>
+          )}
 
-          {/* Nút + Hàng đợi góc trên phải (Optimistic UI 0ms) */}
+          {/* Nút + Hàng đợi góc trên phải — chỉ hiện mượt khi hover */}
           {onAddToQueue && (
             <button
               type="button"
@@ -210,62 +187,43 @@ const SeriesCard = React.memo(function SeriesCard({
             </button>
           )}
 
-          {/* Badge góc phải: ≡ {totalEpisodes} tập */}
+          {/* Badge góc phải dưới: Tập 1–N */}
           <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-md bg-black/85 px-2 py-0.5 text-xs font-semibold tabular-nums text-white">
             <ListVideo className="size-3.5 shrink-0" />
-            <span>{series.totalEpisodes} tập</span>
+            <span>Tập 1–{series.totalEpisodes}</span>
           </span>
         </div>
 
-        {/* Thông tin bộ phim */}
-        <div className="flex flex-1 flex-col justify-between gap-2.5 p-3.5">
+        {/* Thông tin bộ phim: Tiêu đề + 1 dòng phụ gọn (Kênh • Thể loại • Lượt xem • Thời gian) */}
+        <div className="flex flex-1 flex-col justify-between gap-2 p-3.5">
           <div>
-            <div className="flex flex-wrap items-center justify-between gap-1.5">
-              <span
-                className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] font-medium ${genreStyle.badgeClass}`}
-              >
-                <span
-                  className={`size-1.5 rounded-full ${genreStyle.dotClass}`}
-                />
-                <span>{genreStyle.label}</span>
-              </span>
-
-              <span className="truncate text-[11px] font-medium text-[var(--accent-primary)]">
-                Mới nhất: {series.latestEpisode.episodeLabel}
-              </span>
-            </div>
-
-            <h3 className="mt-2 line-clamp-2 text-sm font-semibold leading-snug text-[var(--text-primary)]">
+            <h3 className="line-clamp-2 text-sm font-semibold leading-snug text-[var(--text-primary)]">
               {series.seriesTitle}
             </h3>
+            {(() => {
+              const meta = [
+                series.channelTitle,
+                series.detectedGenre &&
+                series.detectedGenre !== 'Chưa phân loại'
+                  ? genreStyle.label
+                  : null,
+                formatViewCountVi(series.totalViews),
+                formatRelativeTimeVi(series.latestPublishedAt),
+              ]
+                .filter(Boolean)
+                .join(' • ');
+              return (
+                <p
+                  title={meta}
+                  className="mt-1.5 truncate text-xs tabular-nums text-[var(--text-secondary)]"
+                >
+                  {meta}
+                </p>
+              );
+            })()}
           </div>
 
           <div className="flex flex-col gap-2 border-t border-[var(--border-subtle)] pt-2">
-            <div className="flex items-start justify-between gap-2">
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-xs text-[var(--text-secondary)]">
-                  {series.channelTitle}
-                </p>
-                {(() => {
-                  const meta = [
-                    formatViewCountVi(series.totalViews),
-                    formatRelativeTimeVi(series.latestPublishedAt),
-                  ]
-                    .filter(Boolean)
-                    .join(' • ');
-                  return meta ? (
-                    <p className="mt-0.5 truncate text-[11px] font-medium tabular-nums text-[var(--text-secondary)]">
-                      {meta}
-                    </p>
-                  ) : null;
-                })()}
-              </div>
-              {series.lastWatchedEpisode && series.hasNewEpisode && (
-                <span className="shrink-0 text-[11px] text-[var(--text-secondary)]">
-                  Đã xem {series.lastWatchedEpisode.episodeLabel}
-                </span>
-              )}
-            </div>
 
             {/* Nút hành động Optimistic UI 0ms: ⭐ Theo dõi & Ẩn / Hiện lại */}
             <div className="flex items-center gap-1.5">

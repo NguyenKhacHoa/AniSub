@@ -27,9 +27,6 @@ import {
   type AniSubThemeId,
 } from '@/components/providers/ThemeProvider';
 import {
-  getCategoryBadgeStyle,
-  type GenreFilter,
-  type UserCategoryItem,
   type WorkspaceAuthStatus,
   type WorkspaceViewMode,
 } from '@/types/workspace';
@@ -37,9 +34,6 @@ import {
 interface FloatingRailProps {
   viewMode: WorkspaceViewMode;
   onChangeViewMode: (mode: WorkspaceViewMode) => void;
-  genreFilter: GenreFilter;
-  onChangeGenreFilter: (genre: GenreFilter) => void;
-  availableCategories?: UserCategoryItem[];
   isVaultOpen: boolean;
   onOpenVault: () => void;
   selectedChannelCount: number;
@@ -59,9 +53,6 @@ interface FloatingRailProps {
 export function FloatingRail({
   viewMode,
   onChangeViewMode,
-  genreFilter,
-  onChangeGenreFilter,
-  availableCategories = [],
   isVaultOpen,
   onOpenVault,
   selectedChannelCount,
@@ -104,10 +95,6 @@ export function FloatingRail({
     return () => document.removeEventListener('mousedown', handleOutside);
   }, []);
 
-  const handleToggleGenreDot = (genre: string) => {
-    onChangeGenreFilter(genreFilter === genre ? 'all' : genre);
-  };
-
   const handleSelectTheme = (nextTheme: AniSubThemeId) => {
     setTheme(nextTheme);
     setThemeMenuOpen(false);
@@ -142,10 +129,9 @@ export function FloatingRail({
                   window.location.reload();
                 } else {
                   onChangeViewMode('cinema');
-                  onChangeGenreFilter('all');
                 }
               }}
-              title="AniSub — Bấm để tải lại trang mới nhất & đảo ngẫu nhiên kho phim"
+              title="AniSub — Bấm để tải lại trang mới nhất"
               className="flex items-center gap-2.5 cursor-pointer"
             >
               <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[var(--accent-primary)] text-[var(--accent-foreground)]">
@@ -179,8 +165,9 @@ export function FloatingRail({
 
           <div className="my-0.5 h-px w-full bg-[var(--border-subtle)]" />
 
+          {/* Nhóm 1: Đã đăng ký | Khám phá | Phim Chiếu Rạp */}
           <nav
-            aria-label="Chế độ rạp chiếu"
+            aria-label="Không gian xem phim"
             className="flex w-full flex-col gap-1"
           >
             <button
@@ -243,7 +230,15 @@ export function FloatingRail({
                 <span className="truncate text-sm">Phim Chiếu Rạp</span>
               )}
             </button>
+          </nav>
 
+          <div className="my-0.5 h-px w-full bg-[var(--border-subtle)]" />
+
+          {/* Nhóm 2: Đang cày dở | Xem sau | Kho Kênh */}
+          <nav
+            aria-label="Thư viện cá nhân"
+            className="flex w-full flex-col gap-1"
+          >
             <button
               type="button"
               onClick={() => onChangeViewMode('continue')}
@@ -282,11 +277,9 @@ export function FloatingRail({
             >
               <Bookmark className="size-5 shrink-0" />
               {expanded ? (
-                <>
-                  <span className="flex-1 truncate text-left text-sm">
-                    Xem sau ({watchLaterCount})
-                  </span>
-                </>
+                <span className="flex-1 truncate text-left text-sm">
+                  Xem sau ({watchLaterCount})
+                </span>
               ) : (
                 watchLaterCount > 0 && (
                   <span className="absolute right-1.5 top-1.5 flex size-4 items-center justify-center rounded-full bg-amber-500 text-[10px] font-bold tabular-nums text-black">
@@ -358,62 +351,6 @@ export function FloatingRail({
               </Link>
             )}
           </nav>
-
-          {/* Chỉ hiển thị khối THỂ LOẠI động khi đang ở không gian Đã đăng ký */}
-          {viewMode === 'cinema' && availableCategories.length > 0 && (
-            <>
-              <div className="my-0.5 h-px w-full bg-[var(--border-subtle)]" />
-
-              {/* Cụm chấm lọc nhanh thể loại — đồng bộ 2 chiều với CommandHub */}
-              <div
-                role="group"
-                aria-label="Lọc nhanh thể loại"
-                className={`flex w-full flex-col gap-1.5 ${
-                  expanded ? 'px-1' : 'items-center'
-                }`}
-              >
-                {expanded && (
-                  <span className="px-2 text-[11px] font-medium uppercase tracking-wider text-[var(--text-secondary)]">
-                    Thể loại
-                  </span>
-                )}
-                {availableCategories.slice(0, 8).map((cat) => {
-                  const style = getCategoryBadgeStyle(cat.name, cat.color);
-                  const isSelected = genreFilter === cat.name;
-
-                  return (
-                    <button
-                      key={cat.id || cat.name}
-                      type="button"
-                      onClick={() => handleToggleGenreDot(cat.name)}
-                      aria-pressed={isSelected}
-                      title={`Lọc nhanh: ${style.label}`}
-                      className={`flex h-9 items-center rounded-xl transition-colors cursor-pointer ${
-                        expanded ? 'w-full gap-3 px-2.5' : 'size-9 justify-center'
-                      } ${
-                        isSelected
-                          ? 'bg-[var(--bg-elevated)] ring-1 ring-[var(--accent-primary)] text-[var(--text-primary)]'
-                          : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
-                      }`}
-                    >
-                      <span
-                        className={`size-2.5 shrink-0 rounded-full ${style.dotClass} ${
-                          isSelected
-                            ? 'ring-2 ring-offset-2 ring-offset-[var(--bg-surface)] ring-current'
-                            : ''
-                        }`}
-                      />
-                      {expanded && (
-                        <span className="truncate text-xs font-medium">
-                          {style.label}
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            </>
-          )}
         </div>
 
         {/* Phần dưới: Đổi Theme + Tài khoản Google */}

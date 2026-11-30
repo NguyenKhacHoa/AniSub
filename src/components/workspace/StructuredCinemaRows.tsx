@@ -16,20 +16,17 @@ import {
   Compass,
   Bookmark,
   Flame,
-  Star,
   ListPlus,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { VideoThumbnail } from '@/components/workspace/VideoThumbnail';
 import {
-  CINEMA_FORMAT_STYLES,
   UNASSIGNED_CATEGORY_LABEL,
   formatDuration,
   formatRelativeTimeVi,
   formatViewCountVi,
   getCategoryBadgeStyle,
   getProgressPercent,
-  isTheatricalMovieVideo,
   normalizeHotBadge,
   resolveCinemaFormat,
   type CinemaVideoItem,
@@ -188,29 +185,17 @@ const MovieCard = React.memo(function MovieCard({
           </div>
         </div>
 
-        {(isTheatricalMovieVideo(video) || normalizeHotBadge(video.hot_badge)) && (
-          <div className="absolute left-2 top-2 flex flex-wrap items-center gap-1 pr-10">
-            {isTheatricalMovieVideo(video) && (
-              <span className="inline-flex items-center gap-1 rounded-md border border-amber-400/50 bg-black/85 px-1.5 py-0.5 text-[11px] font-bold tracking-wide text-amber-300 shadow-sm">
-                <Clapperboard className="size-3 shrink-0 text-amber-400" />
-                <span>CHIẾU RẠP</span>
-              </span>
-            )}
-            {normalizeHotBadge(video.hot_badge) === 'Phim Hot' && (
-              <span className="inline-flex items-center gap-1 rounded-md border border-orange-400/60 bg-orange-600/95 px-1.5 py-0.5 text-[11px] font-bold tracking-wide text-white shadow-sm">
-                <Flame className="size-3 shrink-0 fill-current" />
-                <span>Phim Hot</span>
-              </span>
-            )}
-            {normalizeHotBadge(video.hot_badge) === 'Đáng xem' && (
-              <span className="inline-flex items-center gap-1 rounded-md border border-amber-400/50 bg-black/85 px-1.5 py-0.5 text-[11px] font-bold tracking-wide text-amber-300 shadow-sm">
-                <Star className="size-3 shrink-0 fill-current text-amber-400" />
-                <span>Đáng xem</span>
-              </span>
-            )}
+        {/* Poster tối giản: chỉ hiển thị 🔥 Hot khi nổi bật; không gắn lặp badge CHIẾU RẠP trên mọi poster */}
+        {normalizeHotBadge(video.hot_badge) === 'Phim Hot' && (
+          <div className="absolute left-2 top-2">
+            <span className="inline-flex items-center gap-1 rounded-md bg-orange-600/95 px-1.5 py-0.5 text-[11px] font-bold tracking-wide text-white shadow-sm">
+              <Flame className="size-3 shrink-0 fill-current" />
+              <span>Hot</span>
+            </span>
           </div>
         )}
 
+        {/* Các nút phụ (+ Hàng đợi, Xem sau) ẩn mặc định, chỉ hiện mượt khi hover */}
         {(onToggleWatchLater || onAddToQueue) && (
           <div className="absolute right-2 top-2 flex items-center gap-1">
             {onAddToQueue && (
@@ -230,10 +215,10 @@ const MovieCard = React.memo(function MovieCard({
                     ? 'Đã có trong Hàng đợi phát'
                     : '+ Hàng đợi phát'
                 }
-                className={`inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold transition-all cursor-pointer ${
+                className={`inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold transition-opacity cursor-pointer ${
                   isQueued
                     ? 'bg-emerald-600 text-white opacity-100 shadow-md'
-                    : 'bg-black/80 text-white/90 opacity-85 hover:bg-[var(--accent-primary)] hover:text-[var(--accent-foreground)] sm:opacity-0 sm:group-hover:opacity-100'
+                    : 'bg-black/85 text-white/95 opacity-0 hover:bg-[var(--accent-primary)] hover:text-[var(--accent-foreground)] group-hover:opacity-100 focus:opacity-100'
                 }`}
               >
                 {isQueued ? (
@@ -242,7 +227,7 @@ const MovieCard = React.memo(function MovieCard({
                   <ListPlus className="size-3.5 shrink-0" />
                 )}
                 <span className="hidden sm:inline">
-                  {isQueued ? 'Đã thêm' : 'Hàng đợi'}
+                  {isQueued ? 'Đã thêm' : '+ Hàng đợi'}
                 </span>
               </button>
             )}
@@ -261,10 +246,10 @@ const MovieCard = React.memo(function MovieCard({
                 title={
                   isWatchLater ? 'Đã lưu Xem sau — Bấm để gỡ' : 'Lưu Xem sau'
                 }
-                className={`flex size-7 items-center justify-center rounded-lg transition-all cursor-pointer ${
+                className={`flex size-7 items-center justify-center rounded-lg transition-opacity cursor-pointer ${
                   isWatchLater
                     ? 'bg-amber-500 text-black shadow-md opacity-100'
-                    : 'bg-black/80 text-white/85 opacity-85 hover:bg-black/95 hover:text-white sm:opacity-0 sm:group-hover:opacity-100'
+                    : 'bg-black/85 text-white/90 opacity-0 hover:bg-black hover:text-white group-hover:opacity-100 focus:opacity-100'
                 }`}
               >
                 <Bookmark
@@ -289,93 +274,55 @@ const MovieCard = React.memo(function MovieCard({
         )}
       </div>
 
-      <div className="flex flex-1 flex-col justify-between p-3.5">
-        <div>
-          <div className="flex flex-wrap items-center gap-1.5">
-            {viewMode === 'theatrical' ? (
-              <>
-                {(() => {
-                  const fmt = resolveCinemaFormat(video);
-                  const fmtStyle = CINEMA_FORMAT_STYLES[fmt];
-                  return (
-                    <span
-                      className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] font-medium ${fmtStyle.badgeClass}`}
-                    >
-                      {fmtStyle.label}
-                    </span>
-                  );
-                })()}
-                {Array.isArray(video.cinema_genres) &&
-                  video.cinema_genres.slice(0, 2).map((g) => (
-                    <span
-                      key={g}
-                      className="inline-flex items-center rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--text-secondary)]"
-                    >
-                      {g}
-                    </span>
-                  ))}
-              </>
-            ) : nextGenre ? (
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onCycleVideoGenre?.(video, nextGenre);
-                }}
-                title={
-                  video.is_manual_tag
-                    ? `Đã khóa thủ công (${genreStyle.label}) — Bấm để đổi sang ${nextGenre}`
-                    : `Bấm để đổi nhanh sang ${nextGenre}`
-                }
-                className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] font-medium transition-opacity hover:opacity-85 cursor-pointer ${genreStyle.badgeClass}`}
-              >
-                {video.is_manual_tag && (
-                  <Lock className="size-2.5 shrink-0" />
-                )}
-                <span>
-                  {genreStyle.label}
-                  {video.episode_number !== null
-                    ? ` • Tập ${video.episode_number}`
-                    : ''}
-                </span>
-              </button>
-            ) : (
-              <span
-                className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] font-medium ${genreStyle.badgeClass}`}
-              >
-                <span>
-                  {genreStyle.label}
-                  {video.episode_number !== null
-                    ? ` • Tập ${video.episode_number}`
-                    : ''}
-                </span>
-              </span>
-            )}
-          </div>
-          <h3 className="mt-2 line-clamp-2 text-sm font-semibold text-[var(--text-primary)]">
-            {video.title}
-          </h3>
-        </div>
+      {/* Thân thẻ gọn gàng: Tiêu đề + 1 dòng phụ (Kênh • Thể loại • Lượt xem • Thời gian đăng) */}
+      <div className="flex flex-1 flex-col justify-between gap-2 p-3.5">
+        <h3 className="line-clamp-2 text-sm font-semibold leading-snug text-[var(--text-primary)]">
+          {video.title}
+        </h3>
 
-        <div className="mt-2.5 flex items-start justify-between gap-2">
-          <div className="min-w-0 flex-1">
-            <p className="truncate text-xs text-[var(--text-secondary)]">
-              {video.channel_title || video.channel_id}
-            </p>
-            {(() => {
-              const meta = [
-                formatViewCountVi(video.view_count),
-                formatRelativeTimeVi(video.published_at),
-              ]
-                .filter(Boolean)
-                .join(' • ');
-              return meta ? (
-                <p className="mt-0.5 truncate text-[11px] font-medium tabular-nums text-[var(--text-secondary)]">
-                  {meta}
+        <div className="flex items-center justify-between gap-2">
+          {(() => {
+            const categoryText =
+              viewMode === 'theatrical'
+                ? resolveCinemaFormat(video)
+                : hasAssignedGenre
+                  ? genreStyle.label
+                  : null;
+            const metaParts = [
+              video.channel_title || video.channel_id,
+              categoryText,
+              formatViewCountVi(video.view_count),
+              formatRelativeTimeVi(video.published_at),
+            ].filter(Boolean);
+            const metaStr = metaParts.join(' • ');
+
+            return (
+              <div className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-[var(--text-secondary)]">
+                <p title={metaStr} className="truncate tabular-nums">
+                  {metaStr}
                 </p>
-              ) : null;
-            })()}
-          </div>
+                {viewMode !== 'theatrical' &&
+                  nextGenre &&
+                  onCycleVideoGenre && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onCycleVideoGenre(video, nextGenre);
+                      }}
+                      title={`Đổi thể loại sang ${nextGenre}`}
+                      className="shrink-0 rounded px-1 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] opacity-0 transition-opacity hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] group-hover:opacity-100 cursor-pointer"
+                    >
+                      {video.is_manual_tag ? (
+                        <Lock className="inline size-2.5" />
+                      ) : (
+                        'Đổi nhãn'
+                      )}
+                    </button>
+                  )}
+              </div>
+            );
+          })()}
 
           {(viewMode === 'explore' || viewMode === 'theatrical') &&
             (isChannelSubscribed ? (
@@ -658,13 +605,23 @@ export function StructuredCinemaRows({
           <FolderKanban className="size-6" />
         </div>
         <h2 className="mt-4 text-lg font-semibold text-[var(--text-primary)]">
-          Rạp phim cá nhân của bạn đang sẵn sàng
+          Chào mừng đến với rạp phim cá nhân của bạn
         </h2>
-        <p className="mt-1.5 max-w-md text-sm text-[var(--text-secondary)] text-pretty">
-          Bạn chưa theo dõi kênh nào. Hãy mở <strong>Kho Kênh Đăng Ký</strong> để
-          đồng bộ kênh YouTube yêu thích và tự tạo bộ thể loại riêng của bạn
-          (Anime, Gaming, Vlog, Âm nhạc...).
-        </p>
+        <div className="mt-3 flex flex-col items-center gap-2 text-sm text-[var(--text-secondary)] sm:flex-row sm:gap-3">
+          <span className="inline-flex items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)]">
+            <span className="flex size-5 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[11px] font-bold text-[var(--accent-primary)]">
+              1
+            </span>
+            <span>Mở Kho Kênh để chọn kênh YouTube yêu thích</span>
+          </span>
+          <span className="hidden text-[var(--text-secondary)] sm:inline">→</span>
+          <span className="inline-flex items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-1.5 text-xs font-medium text-[var(--text-primary)]">
+            <span className="flex size-5 items-center justify-center rounded-full bg-[var(--accent-soft)] text-[11px] font-bold text-[var(--accent-primary)]">
+              2
+            </span>
+            <span>Tạo thể loại riêng cho rạp phim của bạn</span>
+          </span>
+        </div>
         <Button
           type="button"
           onClick={onOpenVault}

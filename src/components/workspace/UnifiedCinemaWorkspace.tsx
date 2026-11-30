@@ -2769,9 +2769,6 @@ export function UnifiedCinemaWorkspace({
       <FloatingRail
         viewMode={viewMode}
         onChangeViewMode={handleChangeViewMode}
-        genreFilter={genreFilter}
-        onChangeGenreFilter={setGenreFilter}
-        availableCategories={activeChannelCategories}
         isVaultOpen={isVaultOpen}
         onOpenVault={() => setIsVaultOpen(true)}
         selectedChannelCount={selectedChannelIds.size}
@@ -2840,7 +2837,6 @@ export function UnifiedCinemaWorkspace({
           {(!activeVideo || isPlayerMinimized) && (
             <CommandHub
               viewMode={viewMode}
-              onChangeViewMode={handleChangeViewMode}
               searchQuery={searchQuery}
               onChangeSearch={setSearchQuery}
               videoType={videoType}
@@ -2850,6 +2846,18 @@ export function UnifiedCinemaWorkspace({
               genreFilter={genreFilter}
               onChangeGenreFilter={setGenreFilter}
               availableCategories={activeChannelCategories}
+              selectedChannelCount={selectedChannelIds.size}
+              queueCount={watchQueue.length}
+              onOpenVault={() => setIsVaultOpen(true)}
+              onOpenQueue={() => {
+                if (watchQueue.length > 0) {
+                  handlePlayFromQueue(watchQueue[0]);
+                } else {
+                  toast.info(
+                    'Hàng đợi phát đang trống — di chuột lên thẻ phim và bấm "+ Hàng đợi" để thêm.',
+                  );
+                }
+              }}
               cinemaFormatFilter={cinemaFormatFilter}
               onChangeCinemaFormatFilter={setCinemaFormatFilter}
               theatricalCategory={theatricalCategory}
@@ -2859,7 +2867,6 @@ export function UnifiedCinemaWorkspace({
               onChangeSortBy={handleChangeSortBy}
               onlyUnwatched={onlyUnwatched}
               onToggleOnlyUnwatched={setOnlyUnwatched}
-              isRealtimeConnected={authStatus === 'authenticated'}
               totalMatchingVideos={
                 viewMode === 'cinema' && videoType === 'episode'
                   ? filteredSeriesGroups.length
