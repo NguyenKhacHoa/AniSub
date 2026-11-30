@@ -48,20 +48,19 @@ AniSub là rạp chiếu phim riêng tư dành cho chủ sở hữu và nhóm b�
    - Sau khi Admin phê duyệt, bấm **"Kiểm tra lại trạng thái"** (hoặc tải lại trang) để vào xem phim ngay.
 5. *Lưu ý phiên Google:* Token YouTube của Google có thời hạn nhất định. Nếu bấm đồng bộ kênh hoặc đăng ký kênh mới thấy thông báo hết hạn phiên, chỉ cần bấm nút **"Đăng nhập lại"** trên thông báo để làm mới trong 2 giây.
 
-## 3. Thiết lập Kho Kênh, Kênh Anime Bản Quyền & Phân loại `Phim AI` / `HH2D`
+## 3. Thiết lập Kho Kênh, Quản Lý Thể Loại Tùy Chỉnh (Multi-User) & Phân Loại Gemini AI
 
 1. Bấm biểu tượng **Kho Kênh** trên thanh điều hướng bên trái (hoặc thanh dưới cùng trên điện thoại).
-2. **Thêm nhanh Kênh Anime Bản Quyền Miễn Phí (Nhiều Movie Chiếu Rạp):**
+2. **Tạo & quản lý bộ thể loại riêng (`+ Quản lý thể loại`):**
+   - Mỗi tài khoản Whitelist có kho kênh (`user_channels`) và bộ thể loại (`user_categories`) hoàn toàn độc lập — không còn bị khóa cứng ở `Phim AI` / `HH2D`. User mới đăng nhập lần đầu được khởi tạo sẵn 5 nhãn gợi ý (`Phim AI`, `HH2D`, `Anime`, `Giải trí`, `Kiến thức`) và có thể tự thêm/sửa/đổi màu/xóa bất kỳ nhãn nào (Gaming, Review Phim, Âm nhạc, Học tập...).
+3. **Thêm nhanh Kênh Anime Bản Quyền Miễn Phí (Nhiều Movie Chiếu Rạp):**
    - Ngay đầu cột trái có mục gợi ý 3 kênh Anime bản quyền chính hãng tại Việt Nam: **Muse Việt Nam** (`@MuseVietNam`), **Ani-One Vietnam** (`@AniOneVietnam`) và **POPS Anime** (`@POPSAnime`), cùng ô nhập `@handle` / URL kênh bất kỳ.
    - Bấm **"Thêm nhanh"** 1 chạm để tự động phân giải kênh thật và đồng bộ toàn bộ video từ YouTube API vào AniSub.
-3. Hoặc bấm **"Đồng bộ kênh từ YouTube"** để kéo toàn bộ danh sách kênh bạn đang theo dõi trên YouTube về AniSub, rồi gạt công tắc bật những kênh bạn muốn đưa vào rạp chiếu.
-4. Ở cột phải (**Kênh đang kích hoạt**), gắn nhãn thể loại cho từng kênh bằng 2 nút Pill:
-   - **Chọn 1 nhãn (`Phim AI` hoặc `HH2D`):** Gán thẳng 100% video của kênh theo nhãn đó.
-   - **Chọn cả 2 nhãn (`Phim AI` + `HH2D`):** Gemini Vision tự động phân tích ảnh bìa theo từng bộ phim (1 đại diện / 1 Series) để tách chuẩn xác `Phim AI` (đồ họa tả thực/3D AI không viền mực) và `HH2D` (tranh vẽ 2D/Manhua có nét viền lineart), đồng thời nhận diện cờ `isMovie` cho các bản điện ảnh chiếu rạp.
-5. **Hệ thống Phân loại Chuẩn xác 3 Tầng (Channel Lock + Series Inheritance + TMDB/AniList Grounding):**
-   - Trong `Channel Vault Drawer`, có thể chọn **Khóa kênh (`AUTO` | `HH2D` | `2D` | `PHIM_AI`)** để 100% video mới từ kênh đó nhận đúng phân loại mà không bị AI đoán lệch tập, hoặc bấm **"Chạy lại chuẩn hóa phân loại"** cho toàn bộ kho phim.
-   - Khi đổi tag 1 chạm trên thẻ phim, AniSub cập nhật Optimistic UI 0ms cho toàn bộ các tập cùng bộ phim và gợi ý nút **"Áp dụng cho cả kênh"** (Smart Learn on Manual Fix).
-   - Riêng mục **Phim Chiếu Rạp** bắt buộc đối chiếu tên gốc trên **TMDB / AniList / IMDb** qua Google Search Grounding, gắn chuẩn `Anime / Hoạt hình` hoặc `Phim Người Đóng` cùng tối đa 2 thể loại an toàn.
+4. Hoặc bấm **"Đồng bộ kênh từ YouTube"** để kéo toàn bộ danh sách kênh bạn đang theo dõi trên YouTube về AniSub, rồi gạt công tắc bật những kênh bạn muốn đưa vào rạp chiếu.
+5. Ở cột phải (**Kênh đang kích hoạt**), gắn nhãn thể loại động cho từng kênh từ danh sách thể loại của riêng bạn:
+   - **Chọn 0 nhãn:** Video của kênh mang nhãn mặc định `Chung`.
+   - **Chọn 1 nhãn:** Gán trực tiếp 100% video của kênh vào nhãn đó (**0 tốn token AI**).
+   - **Chọn từ 2 nhãn trở lên:** Gemini Vision tự động phân tích ảnh bìa & tiêu đề theo từng bộ phim (1 đại diện / 1 Series) để phân loại chuẩn xác vào đúng 1 trong các nhãn bạn đã chọn. Thanh lọc ngoài `CommandHub` và `FloatingRail` tự động hiển thị đúng các nhãn của bạn.
 
 ## 4. Cày phim chuẩn rạp chiếu trên Unified Cinema Workspace
 

@@ -65,11 +65,13 @@ function normalizeClassificationMap(
   const toRecord = (val: unknown): ClassificationRecord | null => {
     if (!val || typeof val !== 'object') return null;
     const item = val as Partial<MultimodalClassificationResult>;
+    const rawGenre =
+      typeof item.detectedGenre === 'string' ? item.detectedGenre.trim() : '';
     const genre: PrimaryGenreTag =
-      item.detectedGenre === 'Phim AI'
-        ? 'Phim AI'
-        : item.detectedGenre === 'HH2D'
-          ? 'HH2D'
+      rawGenre === '2D'
+        ? 'HH2D'
+        : rawGenre.length > 0
+          ? rawGenre
           : fallbackGenre;
     return {
       detectedGenre: genre,

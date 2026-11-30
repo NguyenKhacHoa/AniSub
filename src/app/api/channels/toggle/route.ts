@@ -5,30 +5,31 @@ import { YouTubeApiError } from '@/lib/youtube/api';
 import { syncAllChannelVideos } from '@/lib/youtube/channel-sync';
 import { loadWorkspaceDataForUser } from '@/lib/workspace/loader';
 import {
-  PRIMARY_GENRE_OPTIONS,
+  UNASSIGNED_CATEGORY_LABEL,
   type PrimaryGenreTag,
 } from '@/types/workspace';
 import type { GenreTag } from '@/types/database';
 
-function sanitizeGenreTags(
+function sanitizeDynamicCategories(
   inputTags?: string[],
   fallbackSingle?: string,
+  allowEmpty = false,
 ): PrimaryGenreTag[] {
   const unique = new Set<PrimaryGenreTag>();
-  for (const tag of inputTags ?? []) {
-    if (PRIMARY_GENRE_OPTIONS.includes(tag as PrimaryGenreTag)) {
-      unique.add(tag as PrimaryGenreTag);
+  for (const raw of inputTags ?? []) {
+    const clean = typeof raw === 'string' ? raw.trim() : '';
+    if (clean && clean !== UNASSIGNED_CATEGORY_LABEL) {
+      unique.add(clean === '2D' ? 'HH2D' : clean);
     }
   }
-  if (
-    unique.size === 0 &&
-    fallbackSingle &&
-    PRIMARY_GENRE_OPTIONS.includes(fallbackSingle as PrimaryGenreTag)
-  ) {
-    unique.add(fallbackSingle as PrimaryGenreTag);
+  if (unique.size === 0 && fallbackSingle) {
+    const clean = fallbackSingle.trim();
+    if (clean && clean !== UNASSIGNED_CATEGORY_LABEL) {
+      unique.add(clean === '2D' ? 'HH2D' : clean);
+    }
   }
-  if (unique.size === 0) {
-    unique.add('HH2D');
+  if (unique.size === 0 && !allowEmpty) {
+    unique.add(UNASSIGNED_CATEGORY_LABEL);
   }
   return Array.from(unique);
 }
@@ -43,6 +44,7 @@ export async function POST(request: Request) {
     channelId?: string;
     isSelected?: boolean;
     genreTags?: GenreTag[];
+    assignedCategories?: string[];
     genreTag?: GenreTag;
   };
   try {
@@ -50,6 +52,7 @@ export async function POST(request: Request) {
       channelId?: string;
       isSelected?: boolean;
       genreTags?: GenreTag[];
+      assignedCategories?: string[];
       genreTag?: GenreTag;
     };
   } catch {
@@ -64,49 +67,73 @@ export async function POST(request: Request) {
     );
   }
 
-  const genreTags = sanitizeGenreTags(body.genreTags, body.genreTag);
+  const rawCategories = Array.isArray(body.assignedCategories)
+    ? body.assignedCategories
+    : body.genreTags;
+  const assignedCategories = sanitizeDynamicCategories(
+    rawCategories,
+    body.genreTag,
+    Array.isArray(rawCategories) && rawCategories.length === 0,
+  );
+  const genreTags =
+    assignedCategories.length > 0
+      ? assignedCategories
+      : [UNASSIGNED_CATEGORY_LABEL];
   const primaryGenre: PrimaryGenreTag = genreTags[0];
 
   const admin = createAdminClient();
   let warningMessage: string | null = null;
 
-  // 1. Lưu is_selected, genre_tag và genre_tags vào public.user_channels
+  // 1. Lưu is_selected, is_subscribed, assigned_categories, genre_tags, genre_tag riêng cho từng user trong public.user_channels
   const { error: upsertErr } = await admin.from('user_channels').upsert(
     {
       user_id: auth.userId,
       channel_id: channelId,
       is_selected: body.isSelected,
+      is_subscribed: body.isSelected,
+      assigned_categories: assignedCategories,
       genre_tag: primaryGenre,
       genre_tags: genreTags,
-    },
+    } as never,
     { onConflict: 'user_id,channel_id' },
   );
 
   if (upsertErr) {
-    // Fallback nếu user chưa chạy ALTER TABLE thêm cột genre_tags
-    const { error: fallbackErr } = await admin.from('user_channels').upsert(
+    // Fallback nếu user chưa có cột is_subscribed / assigned_categories
+    const { error: fallback1 } = await admin.from('user_channels').upsert(
       {
         user_id: auth.userId,
         channel_id: channelId,
         is_selected: body.isSelected,
         genre_tag: primaryGenre,
+        genre_tags: genreTags,
       },
       { onConflict: 'user_id,channel_id' },
     );
 
-    if (fallbackErr) {
-      console.error(
-        '[AniSub ToggleChannel] Lỗi cập nhật user_channels:',
-        fallbackErr,
+    if (fallback1) {
+      const { error: fallback2 } = await admin.from('user_channels').upsert(
+        {
+          user_id: auth.userId,
+          channel_id: channelId,
+          is_selected: body.isSelected,
+          genre_tag: primaryGenre,
+        },
+        { onConflict: 'user_id,channel_id' },
       );
-      return NextResponse.json(
-        { error: 'Không thể cập nhật trạng thái kênh.' },
-        { status: 500 },
-      );
+      if (fallback2) {
+        console.error(
+          '[AniSub ToggleChannel] Lỗi cập nhật user_channels:',
+          fallback2,
+        );
+        return NextResponse.json(
+          { error: 'Không thể cập nhật trạng thái kênh.' },
+          { status: 500 },
+        );
+      }
+      warningMessage =
+        'Vui lòng chạy SQL bổ sung cột assigned_categories & genre_tags trên user_channels.';
     }
-
-    warningMessage =
-      'Vui lòng chạy SQL thêm cột genre_tags TEXT[] trong docs/03-DATABASE.md để lưu đa nhãn lâu dài.';
   }
 
   let fetchedVideosCount = 0;

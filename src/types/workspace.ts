@@ -376,11 +376,150 @@ export function matchesTheatricalSafeCategory(
 
 export const PRIMARY_GENRE_OPTIONS: PrimaryGenreTag[] = ['Phim AI', 'HH2D'];
 export const GENRE_OPTIONS: GenreTag[] = ['Phim AI', 'HH2D'];
+export const UNASSIGNED_CATEGORY_LABEL = 'Chung';
+
+export const CATEGORY_COLOR_KEYS = [
+  'violet',
+  'sky',
+  'emerald',
+  'amber',
+  'rose',
+  'indigo',
+  'teal',
+  'slate',
+] as const;
+
+export type CategoryColorKey = (typeof CATEGORY_COLOR_KEYS)[number];
+
+export interface UserCategoryItem {
+  id: string;
+  name: string;
+  color: string;
+  sort_order: number;
+}
+
+export const DEFAULT_USER_CATEGORIES: Array<{
+  name: string;
+  color: CategoryColorKey;
+}> = [
+  { name: 'Phim AI', color: 'violet' },
+  { name: 'HH2D', color: 'sky' },
+  { name: 'Anime', color: 'rose' },
+  { name: 'Giải trí', color: 'amber' },
+  { name: 'Kiến thức', color: 'emerald' },
+];
+
+export const CATEGORY_COLOR_PRESETS: Record<
+  CategoryColorKey,
+  { dotClass: string; badgeClass: string; swatchClass: string; label: string }
+> = {
+  violet: {
+    dotClass: 'bg-violet-400',
+    badgeClass:
+      'bg-violet-500/15 text-violet-700 dark:text-violet-300 border-violet-500/35',
+    swatchClass: 'bg-violet-500',
+    label: 'Tím',
+  },
+  sky: {
+    dotClass: 'bg-sky-400',
+    badgeClass: 'bg-sky-500/15 text-sky-700 dark:text-sky-300 border-sky-500/35',
+    swatchClass: 'bg-sky-500',
+    label: 'Xanh dương',
+  },
+  emerald: {
+    dotClass: 'bg-emerald-400',
+    badgeClass:
+      'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border-emerald-500/35',
+    swatchClass: 'bg-emerald-500',
+    label: 'Xanh lục',
+  },
+  amber: {
+    dotClass: 'bg-amber-400',
+    badgeClass:
+      'bg-amber-500/15 text-amber-700 dark:text-amber-300 border-amber-500/35',
+    swatchClass: 'bg-amber-500',
+    label: 'Hổ phách',
+  },
+  rose: {
+    dotClass: 'bg-rose-400',
+    badgeClass:
+      'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-500/35',
+    swatchClass: 'bg-rose-500',
+    label: 'Hồng đỏ',
+  },
+  indigo: {
+    dotClass: 'bg-indigo-400',
+    badgeClass:
+      'bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 border-indigo-500/35',
+    swatchClass: 'bg-indigo-500',
+    label: 'Chàm',
+  },
+  teal: {
+    dotClass: 'bg-teal-400',
+    badgeClass:
+      'bg-teal-500/15 text-teal-700 dark:text-teal-300 border-teal-500/35',
+    swatchClass: 'bg-teal-500',
+    label: 'Xanh ngọc',
+  },
+  slate: {
+    dotClass: 'bg-slate-400',
+    badgeClass:
+      'bg-slate-500/15 text-slate-700 dark:text-slate-300 border-slate-500/35',
+    swatchClass: 'bg-slate-500',
+    label: 'Xám',
+  },
+};
+
+/**
+ * Lấy bộ style màu tương phản cao cho bất kỳ thể loại động nào (tương thích ngược 100% với Phim AI / HH2D).
+ */
+export function getCategoryBadgeStyle(
+  categoryName?: string | null,
+  explicitColor?: string | null,
+): { dotClass: string; badgeClass: string; label: string } {
+  const cleanName = categoryName?.trim() || UNASSIGNED_CATEGORY_LABEL;
+
+  if (
+    explicitColor &&
+    (CATEGORY_COLOR_KEYS as readonly string[]).includes(explicitColor)
+  ) {
+    const preset = CATEGORY_COLOR_PRESETS[explicitColor as CategoryColorKey];
+    return {
+      dotClass: preset.dotClass,
+      badgeClass: preset.badgeClass,
+      label: cleanName,
+    };
+  }
+
+  if (cleanName === 'Phim AI') {
+    return { ...CATEGORY_COLOR_PRESETS.violet, label: 'Phim AI' };
+  }
+  if (cleanName === 'HH2D' || cleanName === '2D') {
+    return { ...CATEGORY_COLOR_PRESETS.sky, label: 'HH2D' };
+  }
+  if (cleanName === UNASSIGNED_CATEGORY_LABEL) {
+    return { ...CATEGORY_COLOR_PRESETS.slate, label: UNASSIGNED_CATEGORY_LABEL };
+  }
+
+  // Hash ổn định theo tên thể loại để mỗi nhãn tùy chỉnh luôn có 1 màu nhất quán
+  let hash = 0;
+  for (let i = 0; i < cleanName.length; i += 1) {
+    hash = (hash * 31 + cleanName.charCodeAt(i)) >>> 0;
+  }
+  const colorKey = CATEGORY_COLOR_KEYS[hash % (CATEGORY_COLOR_KEYS.length - 1)];
+  const preset = CATEGORY_COLOR_PRESETS[colorKey];
+  return {
+    dotClass: preset.dotClass,
+    badgeClass: preset.badgeClass,
+    label: cleanName,
+  };
+}
 
 export interface ChannelWithSelection extends ChannelRow {
   is_selected: boolean;
   genre_tag: GenreTag;
   genre_tags: PrimaryGenreTag[];
+  assigned_categories?: string[];
   default_category?: ChannelDefaultCategory | null;
   user_channel_id?: UserChannelRow['id'];
 }

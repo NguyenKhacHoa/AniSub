@@ -16,17 +16,21 @@ import {
   History,
   Clapperboard,
   Plus,
+  Tags,
+  Pencil,
+  Trash2,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import {
-  CHANNEL_DEFAULT_CATEGORIES,
-  GENRE_DOT_STYLES,
-  PRIMARY_GENRE_OPTIONS,
-  type ChannelDefaultCategory,
+  CATEGORY_COLOR_KEYS,
+  CATEGORY_COLOR_PRESETS,
+  getCategoryBadgeStyle,
+  type CategoryColorKey,
   type ChannelWithSelection,
   type PrimaryGenreTag,
+  type UserCategoryItem,
 } from '@/types/workspace';
 
 interface LicensedSuggestedChannel {
@@ -65,6 +69,7 @@ interface ChannelVaultDrawerProps {
   open: boolean;
   onClose: () => void;
   channels: ChannelWithSelection[];
+  userCategories: UserCategoryItem[];
   lastSyncedAt: string | null;
   isSyncing: boolean;
   isReclassifyingAll?: boolean;
@@ -89,10 +94,16 @@ interface ChannelVaultDrawerProps {
   onReclassifyAll: () => void;
   onToggleChannel: (channelId: string, nextSelected: boolean) => void;
   onToggleChannelGenreTag: (channelId: string, tag: PrimaryGenreTag) => void;
-  onChangeChannelDefaultCategory?: (
-    channelId: string,
-    defaultCategory: ChannelDefaultCategory,
-  ) => void;
+  onCreateCategory?: (
+    name: string,
+    color: CategoryColorKey,
+  ) => Promise<boolean>;
+  onUpdateCategory?: (
+    id: string,
+    name: string,
+    color: CategoryColorKey,
+  ) => Promise<boolean>;
+  onDeleteCategory?: (id: string) => Promise<boolean>;
   onReclassifyChannel: (channelId: string) => void;
   onLoadMoreChannelVideos: (channelId: string) => void;
   onQuickAddChannel?: (
@@ -102,16 +113,11 @@ interface ChannelVaultDrawerProps {
   ) => Promise<void> | void;
 }
 
-const DEFAULT_CATEGORY_LABELS: Record<ChannelDefaultCategory, string> = {
-  AUTO: 'Tự động (AUTO)',
-  HH2D: 'Khóa HH2D',
-  PHIM_AI: 'Khóa Phim AI',
-};
-
 export function ChannelVaultDrawer({
   open,
   onClose,
   channels,
+  userCategories,
   lastSyncedAt,
   isSyncing,
   isReclassifyingAll = false,
@@ -125,7 +131,9 @@ export function ChannelVaultDrawer({
   onReclassifyAll,
   onToggleChannel,
   onToggleChannelGenreTag,
-  onChangeChannelDefaultCategory,
+  onCreateCategory,
+  onUpdateCategory,
+  onDeleteCategory,
   onReclassifyChannel,
   onLoadMoreChannelVideos,
   onQuickAddChannel,
@@ -133,6 +141,17 @@ export function ChannelVaultDrawer({
   const [drawerSearch, setDrawerSearch] = useState('');
   const [quickAddInput, setQuickAddInput] = useState('');
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [isCategoryManagerOpen, setIsCategoryManagerOpen] = useState(false);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [newCategoryColor, setNewCategoryColor] =
+    useState<CategoryColorKey>('violet');
+  const [editingCategoryId, setEditingCategoryId] = useState<string | null>(
+    null,
+  );
+  const [editingCategoryName, setEditingCategoryName] = useState('');
+  const [editingCategoryColor, setEditingCategoryColor] =
+    useState<CategoryColorKey>('violet');
+  const [isMutatingCategory, setIsMutatingCategory] = useState(false);
   const [channelAction, setChannelAction] = useState<{
     channelId: string;
     type: 'load_more' | 'reclassify' | 'toggle';
@@ -265,6 +284,22 @@ export function ChannelVaultDrawer({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {onCreateCategory && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setIsCategoryManagerOpen((prev) => !prev)}
+                  className={`h-10 rounded-xl px-3.5 text-xs font-medium cursor-pointer ${
+                    isCategoryManagerOpen
+                      ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
+                  }`}
+                >
+                  <Tags className="mr-1.5 size-4 text-[var(--accent-primary)]" />
+                  <span>+ Quản lý thể loại ({userCategories.length})</span>
+                </Button>
+              )}
+
               {activeChannels.length > 0 && onSyncAllActiveChannels && (
                 <Button
                   type="button"
@@ -351,6 +386,235 @@ export function ChannelVaultDrawer({
               </button>
             </div>
           </div>
+
+          {/* Panel Quản lý thể loại tùy chỉnh (`user_categories`) */}
+          {isCategoryManagerOpen && (
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5">
+              <div className="mb-2.5 flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-xs font-semibold text-[var(--text-primary)]">
+                    Quản lý bộ thể loại riêng của bạn
+                  </h3>
+                  <p className="text-[11px] text-[var(--text-secondary)]">
+                    Tạo, đổi tên hoặc xóa nhãn tùy ý (Anime, Gaming, Review Phim, Âm nhạc...). Thanh lọc ngoài rạp phim sẽ tự cập nhật theo các nhãn này.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setIsCategoryManagerOpen(false)}
+                  aria-label="Đóng quản lý thể loại"
+                  className="rounded-lg p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  <X className="size-3.5" />
+                </button>
+              </div>
+
+              {/* Form thêm thể loại mới */}
+              {onCreateCategory && (
+                <form
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    const trimmed = newCategoryName.trim();
+                    if (!trimmed || isMutatingCategory) return;
+                    setIsMutatingCategory(true);
+                    try {
+                      const ok = await onCreateCategory(
+                        trimmed,
+                        newCategoryColor,
+                      );
+                      if (ok) {
+                        setNewCategoryName('');
+                      }
+                    } finally {
+                      setIsMutatingCategory(false);
+                    }
+                  }}
+                  className="mb-3 flex flex-wrap items-center gap-2"
+                >
+                  <Input
+                    value={newCategoryName}
+                    onChange={(e) => setNewCategoryName(e.target.value)}
+                    placeholder="Tên thể loại mới (vd: Anime, Gaming, Review...)"
+                    maxLength={40}
+                    disabled={isMutatingCategory}
+                    className="h-8 min-w-[200px] flex-1 rounded-lg border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-primary)]"
+                  />
+                  <div
+                    role="radiogroup"
+                    aria-label="Chọn màu nhãn"
+                    className="flex items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 py-1"
+                  >
+                    {CATEGORY_COLOR_KEYS.map((ck) => {
+                      const preset = CATEGORY_COLOR_PRESETS[ck];
+                      const selected = newCategoryColor === ck;
+                      return (
+                        <button
+                          key={ck}
+                          type="button"
+                          onClick={() => setNewCategoryColor(ck)}
+                          aria-label={`Chọn màu ${ck}`}
+                          className={`flex size-5 items-center justify-center rounded-full transition-transform cursor-pointer ${
+                            selected
+                              ? 'scale-110 ring-2 ring-[var(--accent-primary)] ring-offset-1 ring-offset-[var(--bg-surface)]'
+                              : 'opacity-75 hover:opacity-100'
+                          }`}
+                        >
+                          <span
+                            className={`size-3 rounded-full ${preset.dotClass}`}
+                          />
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <Button
+                    type="submit"
+                    disabled={!newCategoryName.trim() || isMutatingCategory}
+                    className="h-8 rounded-lg bg-[var(--accent-primary)] px-3 text-xs font-medium text-[var(--accent-foreground)] cursor-pointer"
+                  >
+                    {isMutatingCategory ? (
+                      <Loader2 className="mr-1 size-3.5 animate-spin" />
+                    ) : (
+                      <Plus className="mr-1 size-3.5" />
+                    )}
+                    <span>Thêm nhãn</span>
+                  </Button>
+                </form>
+              )}
+
+              {/* Danh sách thể loại hiện có */}
+              <div className="flex flex-wrap items-center gap-2">
+                {userCategories.map((cat) => {
+                  const style = getCategoryBadgeStyle(cat.name, cat.color);
+                  const isEditing = editingCategoryId === cat.id;
+
+                  if (isEditing && onUpdateCategory) {
+                    return (
+                      <form
+                        key={cat.id}
+                        onSubmit={async (e) => {
+                          e.preventDefault();
+                          const trimmed = editingCategoryName.trim();
+                          if (!trimmed || isMutatingCategory) return;
+                          setIsMutatingCategory(true);
+                          try {
+                            const ok = await onUpdateCategory(
+                              cat.id,
+                              trimmed,
+                              editingCategoryColor,
+                            );
+                            if (ok) {
+                              setEditingCategoryId(null);
+                            }
+                          } finally {
+                            setIsMutatingCategory(false);
+                          }
+                        }}
+                        className="flex flex-wrap items-center gap-1.5 rounded-lg border border-[var(--accent-primary)] bg-[var(--bg-surface)] px-2 py-1"
+                      >
+                        <input
+                          type="text"
+                          value={editingCategoryName}
+                          onChange={(e) =>
+                            setEditingCategoryName(e.target.value)
+                          }
+                          maxLength={40}
+                          autoFocus
+                          className="h-6 w-28 rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 text-xs text-[var(--text-primary)] outline-none"
+                        />
+                        <div className="flex items-center gap-0.5">
+                          {CATEGORY_COLOR_KEYS.map((ck) => (
+                            <button
+                              key={ck}
+                              type="button"
+                              onClick={() => setEditingCategoryColor(ck)}
+                              aria-label={`Đổi màu ${ck}`}
+                              className={`flex size-4 items-center justify-center rounded-full cursor-pointer ${
+                                editingCategoryColor === ck
+                                  ? 'ring-1 ring-[var(--accent-primary)]'
+                                  : 'opacity-70'
+                              }`}
+                            >
+                              <span
+                                className={`size-2.5 rounded-full ${CATEGORY_COLOR_PRESETS[ck].dotClass}`}
+                              />
+                            </button>
+                          ))}
+                        </div>
+                        <button
+                          type="submit"
+                          disabled={isMutatingCategory}
+                          aria-label="Lưu thay đổi"
+                          className="rounded p-1 text-emerald-500 hover:bg-emerald-500/15 cursor-pointer"
+                        >
+                          <Check className="size-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingCategoryId(null)}
+                          aria-label="Hủy sửa"
+                          className="rounded p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+                        >
+                          <X className="size-3.5" />
+                        </button>
+                      </form>
+                    );
+                  }
+
+                  return (
+                    <div
+                      key={cat.id}
+                      className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium ${style.badgeClass}`}
+                    >
+                      <span
+                        className={`size-2 shrink-0 rounded-full ${style.dotClass}`}
+                      />
+                      <span>{cat.name}</span>
+                      {onUpdateCategory && (
+                        <button
+                          type="button"
+                          disabled={isMutatingCategory}
+                          onClick={() => {
+                            setEditingCategoryId(cat.id);
+                            setEditingCategoryName(cat.name);
+                            setEditingCategoryColor(
+                              CATEGORY_COLOR_KEYS.includes(
+                                cat.color as CategoryColorKey,
+                              )
+                                ? (cat.color as CategoryColorKey)
+                                : 'violet',
+                            );
+                          }}
+                          title={`Đổi tên hoặc màu cho "${cat.name}"`}
+                          className="ml-0.5 rounded p-0.5 opacity-75 hover:bg-black/15 hover:opacity-100 cursor-pointer"
+                        >
+                          <Pencil className="size-3" />
+                        </button>
+                      )}
+                      {onDeleteCategory && (
+                        <button
+                          type="button"
+                          disabled={isMutatingCategory}
+                          onClick={async () => {
+                            if (isMutatingCategory) return;
+                            setIsMutatingCategory(true);
+                            try {
+                              await onDeleteCategory(cat.id);
+                            } finally {
+                              setIsMutatingCategory(false);
+                            }
+                          }}
+                          title={`Xóa thể loại "${cat.name}"`}
+                          className="rounded p-0.5 opacity-75 hover:bg-rose-500/20 hover:text-rose-400 hover:opacity-100 cursor-pointer"
+                        >
+                          <Trash2 className="size-3" />
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {/* Thanh tiến độ tổng trực quan khi chạy Đồng bộ toàn bộ kho phim */}
           {fullLibrarySyncProgress && (
@@ -678,14 +942,20 @@ export function ChannelVaultDrawer({
                               </p>
                               <div className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-secondary)]">
                                 <span>WebSub: {ch.websub_status}</span>
-                                {isMultiTag ? (
+                                {ch.genre_tags.length === 0 ? (
+                                  <span className="inline-flex items-center rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5 py-0.5 font-medium text-[var(--text-secondary)]">
+                                    Nhãn Chung (chưa chọn thể loại)
+                                  </span>
+                                ) : isMultiTag ? (
                                   <span className="inline-flex items-center gap-1 rounded bg-violet-500/15 px-1.5 py-0.5 font-medium text-[var(--ai-accent)]">
                                     <Sparkles className="size-3" />
-                                    <span>Gemini Vision đang phân loại</span>
+                                    <span>
+                                      Gemini AI phân loại giữa {ch.genre_tags.length} nhãn
+                                    </span>
                                   </span>
                                 ) : (
                                   <span className="inline-flex items-center rounded border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-1.5 py-0.5 font-medium text-[var(--text-secondary)]">
-                                    Gán cố định 1 nhãn
+                                    Gán trực tiếp 1 nhãn (0 tốn AI)
                                   </span>
                                 )}
                               </div>
@@ -707,65 +977,33 @@ export function ChannelVaultDrawer({
                           </div>
                         </div>
 
-                        {/* Tầng 1 (Channel Master Lock): Khóa danh mục mặc định theo kênh (`AUTO` | `HH2D` | `2D` | `PHIM_AI`) */}
-                        {onChangeChannelDefaultCategory && (
-                          <div className="flex flex-wrap items-center gap-1.5 border-t border-[var(--border-subtle)] pt-2.5">
-                            <span className="text-[11px] font-medium text-[var(--text-secondary)]">
-                              Khóa kênh:
-                            </span>
-                            {CHANNEL_DEFAULT_CATEGORIES.map((cat) => {
-                              const currentCat: ChannelDefaultCategory =
-                                ch.default_category &&
-                                CHANNEL_DEFAULT_CATEGORIES.includes(
-                                  ch.default_category,
-                                )
-                                  ? ch.default_category
-                                  : 'AUTO';
-                              const active = currentCat === cat;
-                              return (
-                                <button
-                                  key={cat}
-                                  type="button"
-                                  disabled={isBusy}
-                                  aria-pressed={active}
-                                  onClick={() =>
-                                    onChangeChannelDefaultCategory(
-                                      ch.channel_id,
-                                      cat,
-                                    )
-                                  }
-                                  className={`inline-flex h-7 items-center rounded-md border px-2 text-[11px] font-medium transition-colors cursor-pointer disabled:opacity-60 ${
-                                    active
-                                      ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--accent-foreground)]'
-                                      : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
-                                  }`}
-                                >
-                                  {DEFAULT_CATEGORY_LABELS[cat]}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        )}
-
-                        {/* Cụm nút Pill Multi-Tag + Nút Đồng bộ đủ video / Quét AI lại */}
+                        {/* Cụm nút Pill thể loại động (từ user_categories) + Nút Đồng bộ đủ video / Quét AI lại */}
                         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2.5">
                           <div
                             role="group"
                             aria-label={`Chọn thể loại cho kênh ${ch.title}`}
                             className="flex flex-wrap items-center gap-2"
                           >
-                            {PRIMARY_GENRE_OPTIONS.map((tag) => {
-                              const isSelectedTag = ch.genre_tags.includes(tag);
-                              const style = GENRE_DOT_STYLES[tag];
+                            {userCategories.map((cat) => {
+                              const isSelectedTag = ch.genre_tags.some(
+                                (t) => t.toLowerCase() === cat.name.toLowerCase(),
+                              );
+                              const style = getCategoryBadgeStyle(
+                                cat.name,
+                                cat.color,
+                              );
 
                               return (
                                 <button
-                                  key={tag}
+                                  key={cat.id || cat.name}
                                   type="button"
                                   disabled={isBusy}
                                   aria-pressed={isSelectedTag}
                                   onClick={() =>
-                                    onToggleChannelGenreTag(ch.channel_id, tag)
+                                    onToggleChannelGenreTag(
+                                      ch.channel_id,
+                                      cat.name,
+                                    )
                                   }
                                   className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-medium transition-colors cursor-pointer disabled:opacity-60 ${
                                     isSelectedTag

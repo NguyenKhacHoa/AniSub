@@ -52,8 +52,8 @@ Toàn bộ trải nghiệm rạp chiếu phim được hợp nhất trên **1 m�
 - Chia 2 cột:
   - *Cột trái:*
     - Mục **"Gợi ý kênh Anime Bản Quyền Miễn Phí (Nhiều Movie Chiếu Rạp)"** với ô nhập `@handle` / URL kênh bất kỳ và nút **"Thêm nhanh"** 1 chạm cho 3 kênh chính hãng (**Muse Việt Nam** `@MuseVietNam`, **Ani-One Vietnam** `@AniOneVietnam`, **POPS Anime** `@POPSAnime`) để tự động phân giải Channel ID thật và đồng bộ video từ YouTube Data API v3.
-    - Danh sách kênh đồng bộ từ YouTube, nút tổng nổi bật **"Đồng bộ toàn bộ kho phim"** ngay trên header Drawer, nhãn trạng thái **`Tự động đồng bộ mỗi 3 giờ`** kèm mốc **`Cập nhật lúc HH:mm`** và đồng hồ đếm ngược chu kỳ 3 tiếng tiếp theo, nút bấm tay **"Đồng bộ kênh từ YouTube"** luôn sẵn sàng để ép đồng bộ ngay lập tức và nút **"Chạy lại chuẩn hóa phân loại"**.
-  - *Cột phải:* Danh sách kênh đang kích hoạt trên AniSub kèm cụm **2 nút Pill Multi-Tag** (`Phim AI`, `HH2D`, bắt buộc giữ tối thiểu 1 nhãn), nút **"Đồng bộ đủ video"** và nút **"Quét AI lại"** riêng cho từng kênh đa nhãn.
+  - *Cột trái:* Danh sách kênh đồng bộ từ YouTube (kèm nút **`+ Quản lý thể loại`** trên header Drawer cho phép thêm/đổi tên/đổi màu/xóa nhãn tùy chỉnh của riêng từng user), nút tổng nổi bật **"Đồng bộ toàn bộ kho phim"**, nhãn trạng thái **`Tự động mỗi 3 giờ`** kèm mốc gần nhất & kế tiếp, nút bấm tay **"Đồng bộ kênh từ YouTube"** và nút **"Chạy lại chuẩn hóa phân loại"**.
+  - *Cột phải:* Danh sách kênh đang kích hoạt trên AniSub kèm cụm **Pill Thể Loại Động** sinh trực tiếp từ `user_categories` (0 nhãn = `Chung`, 1 nhãn = gán trực tiếp 0 tốn AI, >= 2 nhãn = kích hoạt Gemini AI phân loại giữa các nhãn đã chọn), nút **"Đồng bộ toàn bộ lịch sử tập"** và nút **"Quét AI lại"** riêng cho từng kênh đa nhãn.
 
 ### 1.5. Hệ Thống Phản Hồi Tải Toàn Cục & Cài Đặt Ứng Dụng PWA (Standalone App)
 - **Thanh tiến trình chuyển trang (`NextTopLoader` trong `src/app/layout.tsx`):** Màu `#14B8A6` (teal), cao `3px`, không hiển thị spinner góc màn hình, tự động kích hoạt khi điều hướng `<Link>` giữa `/`, `/admin`, `/login`.

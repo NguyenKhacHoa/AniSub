@@ -1,5 +1,4 @@
 import {
-  PRIMARY_GENRE_OPTIONS,
   isTheatricalMovieVideo,
   normalizeHotBadge,
   type CinemaVideoItem,
@@ -408,10 +407,10 @@ export function extractSeriesInfo(params: {
 }
 
 function resolvePrimaryGenre(genre: string | null): PrimaryGenreTag {
-  if (genre && PRIMARY_GENRE_OPTIONS.includes(genre as PrimaryGenreTag)) {
-    return genre as PrimaryGenreTag;
-  }
-  return 'HH2D';
+  const cleaned = genre?.trim();
+  if (!cleaned) return 'Chung';
+  if (cleaned === '2D') return 'HH2D';
+  return cleaned;
 }
 
 /**

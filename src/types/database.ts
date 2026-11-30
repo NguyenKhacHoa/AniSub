@@ -8,9 +8,9 @@ export type Json =
 
 export type WebSubStatus = 'pending' | 'active' | 'expired';
 
-export type GenreTag = 'Phim AI' | 'HH2D';
+export type GenreTag = string;
 
-export type ChannelDefaultCategory = 'AUTO' | 'HH2D' | 'PHIM_AI';
+export type ChannelDefaultCategory = string;
 
 export type CinemaFormat = 'Anime / Hoạt hình' | 'Phim Người Đóng';
 
@@ -22,12 +22,23 @@ export type AccessRequestStatus = 'pending' | 'approved' | 'rejected';
 
 export type UserSeriesStatus = 'following' | 'completed' | 'hidden';
 
+export type UserCategoryRow = {
+  id: string;
+  user_id: string;
+  name: string;
+  color: string;
+  sort_order: number;
+  created_at: string;
+};
+
 export type UserSeriesStatusRow = {
   id: string;
   user_id: string;
   channel_id: string;
   series_key: string;
   status: UserSeriesStatus;
+  intro_seconds?: number | null;
+  outro_seconds?: number | null;
   updated_at: string;
   created_at: string;
 };
@@ -94,8 +105,10 @@ export type UserChannelRow = {
   user_id: string;
   channel_id: string;
   is_selected: boolean;
+  is_subscribed?: boolean | null;
   genre_tag: GenreTag;
   genre_tags: GenreTag[] | null;
+  assigned_categories?: string[] | null;
   created_at: string;
 };
 
@@ -429,6 +442,34 @@ export type Database = {
         Relationships: [
           {
             foreignKeyName: 'user_series_status_user_id_fkey';
+            columns: ['user_id'];
+            isOneToOne: false;
+            referencedRelation: 'profiles';
+            referencedColumns: ['id'];
+          },
+        ];
+      };
+      user_categories: {
+        Row: UserCategoryRow;
+        Insert: {
+          id?: string;
+          user_id: string;
+          name: string;
+          color?: string;
+          sort_order?: number;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          user_id?: string;
+          name?: string;
+          color?: string;
+          sort_order?: number;
+          created_at?: string;
+        };
+        Relationships: [
+          {
+            foreignKeyName: 'user_categories_user_id_fkey';
             columns: ['user_id'];
             isOneToOne: false;
             referencedRelation: 'profiles';

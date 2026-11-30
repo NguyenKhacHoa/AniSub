@@ -1,12 +1,14 @@
 import { createAdminClient } from '@/lib/supabase/server';
 import {
-  PRIMARY_GENRE_OPTIONS,
+  DEFAULT_USER_CATEGORIES,
+  UNASSIGNED_CATEGORY_LABEL,
   computeChannelHotnessBaselines,
   computeVideoHotness,
   normalizeHotBadge,
   type ChannelWithSelection,
   type CinemaVideoItem,
   type PrimaryGenreTag,
+  type UserCategoryItem,
 } from '@/types/workspace';
 import type { GenreTag, HotBadge, UserSeriesStatus } from '@/types/database';
 
@@ -14,6 +16,7 @@ const DB_FETCH_BATCH_SIZE = 1000;
 
 export interface LoadedWorkspaceData {
   channels: ChannelWithSelection[];
+  categories: UserCategoryItem[];
   videos: CinemaVideoItem[];
   seriesStatuses: Record<string, UserSeriesStatus>;
   watchLaterIds: string[];
@@ -22,23 +25,28 @@ export interface LoadedWorkspaceData {
   lastSyncedAt: string | null;
 }
 
-function normalizePrimaryTags(
+function normalizeDynamicTags(
+  assignedCategories: string[] | null | undefined,
   genreTags: string[] | null | undefined,
   fallbackSingle: string | null | undefined,
 ): PrimaryGenreTag[] {
+  const source =
+    Array.isArray(assignedCategories) && assignedCategories.length > 0
+      ? assignedCategories
+      : Array.isArray(genreTags) && genreTags.length > 0
+        ? genreTags
+        : fallbackSingle
+          ? [fallbackSingle]
+          : [];
+
   const validSet = new Set<PrimaryGenreTag>();
-  for (const tag of genreTags ?? []) {
-    if (PRIMARY_GENRE_OPTIONS.includes(tag as PrimaryGenreTag)) {
-      validSet.add(tag as PrimaryGenreTag);
-    }
-  }
-  if (validSet.size === 0 && fallbackSingle) {
-    if (PRIMARY_GENRE_OPTIONS.includes(fallbackSingle as PrimaryGenreTag)) {
-      validSet.add(fallbackSingle as PrimaryGenreTag);
-    }
+  for (const raw of source) {
+    const clean = typeof raw === 'string' ? raw.trim() : '';
+    if (!clean) continue;
+    validSet.add(clean === '2D' ? 'HH2D' : clean);
   }
   if (validSet.size === 0) {
-    validSet.add('HH2D');
+    validSet.add(UNASSIGNED_CATEGORY_LABEL);
   }
   return Array.from(validSet);
 }
@@ -271,31 +279,116 @@ export async function loadWorkspaceDataForUser(
     .eq('id', userId)
     .maybeSingle();
 
+  const categoriesPromise = admin
+    .from('user_categories')
+    .select('id, user_id, name, color, sort_order, created_at')
+    .eq('user_id', userId)
+    .order('sort_order', { ascending: true })
+    .order('created_at', { ascending: true });
+
   let userChannels: Array<{
     id: string;
     channel_id: string;
     is_selected: boolean;
+    is_subscribed?: boolean | null;
     genre_tag: string;
     genre_tags?: string[] | null;
+    assigned_categories?: string[] | null;
   }> = [];
 
-  const withMultiRes = await admin
+  const withAssignedRes = await admin
     .from('user_channels')
-    .select('id, channel_id, is_selected, genre_tag, genre_tags')
+    .select(
+      'id, channel_id, is_selected, is_subscribed, genre_tag, genre_tags, assigned_categories',
+    )
     .eq('user_id', userId);
 
-  if (withMultiRes.error) {
-    const fallbackRes = await admin
+  if (withAssignedRes.error) {
+    const withMultiRes = await admin
       .from('user_channels')
-      .select('id, channel_id, is_selected, genre_tag')
+      .select('id, channel_id, is_selected, genre_tag, genre_tags')
       .eq('user_id', userId);
-    userChannels = fallbackRes.data ?? [];
+
+    if (withMultiRes.error) {
+      const fallbackRes = await admin
+        .from('user_channels')
+        .select('id, channel_id, is_selected, genre_tag')
+        .eq('user_id', userId);
+      userChannels = fallbackRes.data ?? [];
+    } else {
+      userChannels = withMultiRes.data ?? [];
+    }
   } else {
-    userChannels = withMultiRes.data ?? [];
+    userChannels = withAssignedRes.data ?? [];
   }
 
-  const profileRes = await profilePromise;
+  const [profileRes, categoriesRes] = await Promise.all([
+    profilePromise,
+    categoriesPromise,
+  ]);
   const lastSyncedAt = profileRes.data?.last_synced_at ?? null;
+
+  // Tải hoặc khởi tạo bộ thể loại riêng của user (`user_categories`)
+  let userCategories: UserCategoryItem[] = [];
+  if (!categoriesRes.error) {
+    const existingCats = (categoriesRes.data ?? []) as UserCategoryItem[];
+    if (existingCats.length > 0) {
+      userCategories = existingCats;
+    } else {
+      // User mới đăng nhập lần đầu -> tự động khởi tạo bộ thể loại gợi ý mặc định
+      const seedRows = DEFAULT_USER_CATEGORIES.map((c, idx) => ({
+        user_id: userId,
+        name: c.name,
+        color: c.color,
+        sort_order: idx,
+      }));
+      const seedRes = await admin
+        .from('user_categories')
+        .insert(seedRows)
+        .select('id, name, color, sort_order');
+      if (!seedRes.error && Array.isArray(seedRes.data) && seedRes.data.length > 0) {
+        userCategories = (seedRes.data as UserCategoryItem[]).sort(
+          (a, b) => a.sort_order - b.sort_order,
+        );
+      } else {
+        userCategories = DEFAULT_USER_CATEGORIES.map((c, idx) => ({
+          id: `default-${idx}`,
+          name: c.name,
+          color: c.color,
+          sort_order: idx,
+        }));
+      }
+    }
+  } else {
+    // Fallback an toàn nếu bảng `user_categories` chưa được cấp GRANT hoặc chưa chạy migration
+    const fallbackMap = new Map<string, UserCategoryItem>();
+    DEFAULT_USER_CATEGORIES.forEach((c, idx) => {
+      fallbackMap.set(c.name.toLowerCase(), {
+        id: `default-${idx}`,
+        name: c.name,
+        color: c.color,
+        sort_order: idx,
+      });
+    });
+    for (const uc of userChannels) {
+      const ucTags = normalizeDynamicTags(
+        uc.assigned_categories,
+        uc.genre_tags,
+        uc.genre_tag,
+      );
+      for (const t of ucTags) {
+        if (!fallbackMap.has(t.toLowerCase())) {
+          fallbackMap.set(t.toLowerCase(), {
+            id: `derived-${fallbackMap.size}`,
+            name: t,
+            color: 'violet',
+            sort_order: fallbackMap.size,
+          });
+        }
+      }
+    }
+    userCategories = Array.from(fallbackMap.values());
+  }
 
   const allChannelIds = userChannels.map((uc) => uc.channel_id);
 
@@ -349,12 +442,17 @@ export async function loadWorkspaceDataForUser(
     .map((uc) => {
       const ch = channelMap.get(uc.channel_id);
       if (!ch) return null;
-      const tags = normalizePrimaryTags(uc.genre_tags, uc.genre_tag);
+      const tags = normalizeDynamicTags(
+        uc.assigned_categories,
+        uc.genre_tags,
+        uc.genre_tag,
+      );
       return {
         ...ch,
         is_selected: uc.is_selected,
-        genre_tag: (tags[0] ?? 'HH2D') as GenreTag,
+        genre_tag: (tags[0] ?? UNASSIGNED_CATEGORY_LABEL) as GenreTag,
         genre_tags: tags,
+        assigned_categories: tags,
         user_channel_id: uc.id,
       };
     })
@@ -429,6 +527,7 @@ export async function loadWorkspaceDataForUser(
   if (fetchedVideos.length === 0) {
     return {
       channels: mergedChannels,
+      categories: userCategories,
       videos: [],
       seriesStatuses,
       watchLaterIds,
@@ -449,7 +548,9 @@ export async function loadWorkspaceDataForUser(
   if (missingChannelIds.length > 0) {
     const { data: extraChannels } = await admin
       .from('channels')
-      .select('channel_id, title, thumbnail_url, custom_url, websub_status, websub_expires_at, updated_at')
+      .select(
+        'channel_id, title, thumbnail_url, custom_url, websub_status, websub_expires_at, updated_at',
+      )
       .in('channel_id', missingChannelIds);
     for (const ch of extraChannels ?? []) {
       channelMap.set(ch.channel_id, ch);
@@ -460,8 +561,9 @@ export async function loadWorkspaceDataForUser(
     (progressRes.data ?? []).map((p) => [p.video_id, p]),
   );
 
-  const genreByChannel = new Map(
-    mergedChannels.map((c) => [c.channel_id, c.genre_tags[0] ?? 'HH2D']),
+  // Ánh xạ bộ thể loại riêng của từng kênh theo đúng cấu hình user đang đăng nhập
+  const assignedTagsByChannel = new Map<string, string[]>(
+    mergedChannels.map((c) => [c.channel_id, c.assigned_categories ?? c.genre_tags]),
   );
 
   const nowMs = Date.now();
@@ -489,6 +591,38 @@ export async function loadWorkspaceDataForUser(
             nowMs,
           );
 
+      // Tính nhãn hiển thị theo quy tắc Multi-User Dynamic Categories:
+      // - Kênh user gán 1 nhãn -> hiển thị đúng nhãn đó (không cần AI).
+      // - Kênh user gán >= 2 nhãn -> giữ nhãn AI nếu nằm trong danh sách nhãn của kênh, ngược lại lấy nhãn đầu.
+      // - Kênh user chưa gán nhãn nào -> hiển thị "Chung".
+      const rawVideoGenre =
+        String(v.detected_genre ?? '').trim() === '2D'
+          ? 'HH2D'
+          : String(v.detected_genre ?? '').trim();
+      const userChannelTags = assignedTagsByChannel.get(v.channel_id);
+      let resolvedGenre: string;
+      if (userChannelTags !== undefined) {
+        if (userChannelTags.length === 0) {
+          resolvedGenre = UNASSIGNED_CATEGORY_LABEL;
+        } else if (userChannelTags.length === 1) {
+          resolvedGenre = userChannelTags[0];
+        } else if (
+          rawVideoGenre &&
+          userChannelTags.some(
+            (t) => t.toLowerCase() === rawVideoGenre.toLowerCase(),
+          )
+        ) {
+          resolvedGenre =
+            userChannelTags.find(
+              (t) => t.toLowerCase() === rawVideoGenre.toLowerCase(),
+            ) ?? userChannelTags[0];
+        } else {
+          resolvedGenre = userChannelTags[0];
+        }
+      } else {
+        resolvedGenre = rawVideoGenre || UNASSIGNED_CATEGORY_LABEL;
+      }
+
       return {
         ...v,
         description: v.description ?? null,
@@ -506,12 +640,7 @@ export async function loadWorkspaceDataForUser(
           : (fallbackHot?.hot_score ?? 0),
         is_upcoming: v.is_upcoming === true,
         scheduled_start_at: v.scheduled_start_at ?? null,
-        detected_genre:
-          v.detected_genre === 'Phim AI'
-            ? 'Phim AI'
-            : v.detected_genre === 'HH2D' || String(v.detected_genre) === '2D'
-              ? 'HH2D'
-              : (genreByChannel.get(v.channel_id) ?? 'HH2D'),
+        detected_genre: resolvedGenre,
         channel_title: channel?.title ?? v.channel_id,
         progress_seconds: progress?.progress_seconds ?? 0,
         is_completed: progress?.is_completed ?? false,
@@ -521,6 +650,7 @@ export async function loadWorkspaceDataForUser(
 
   return {
     channels: mergedChannels,
+    categories: userCategories,
     videos: mergedVideos,
     seriesStatuses,
     watchLaterIds,

@@ -333,9 +333,20 @@ async function classifyChunkWithModelRotation(
     chunk.map((v) => fetchCompactThumbnailAsInlineData(v)),
   );
 
+  const isLegacyAiHh2dOnly =
+    allowedTags.length === 2 &&
+    allowedTags.includes('Phim AI') &&
+    allowedTags.includes('HH2D');
+
+  const dynamicInstruction = isLegacyAiHh2dOnly
+    ? MULTIMODAL_SYSTEM_INSTRUCTION
+    : `Bạn là chuyên gia phân loại nội dung YouTube đa phương thức của AniSub. Nhiệm vụ: dựa trên tiêu đề, thẻ tags, mô tả ngắn và ảnh thumbnail đi kèm, hãy phân loại CHÍNH XÁC mỗi video vào ĐÚNG 1 nhãn nằm trong danh sách cho phép ${JSON.stringify(allowedTags)}. Tuyệt đối chỉ trả về giá trị nằm trong danh sách đó, không tự bịa nhãn ngoài danh sách.`;
+
   const contents: ContentPart[] = [
     {
-      text: `Phân loại ${chunk.length} bộ phim đại diện sau đây vào ĐÚNG 1 thể loại trong danh sách: ${JSON.stringify(allowedTags)}. Quan sát trực tiếp ảnh thumbnail hqdefault.jpg đi kèm: Phim AI (đồ họa tả thực/3D AI rendering, ánh sáng volumetric/cinematic, da tóc khối mịn, KHÔNG nét viền mực đen) vs HH2D (tranh vẽ 2D Manhua/Motion Comic/Anime 2D, tô màu mảng phẳng cel-shading, CÓ đường viền nét vẽ lineart rõ ràng).`,
+      text: isLegacyAiHh2dOnly
+        ? `Phân loại ${chunk.length} bộ phim đại diện sau đây vào ĐÚNG 1 thể loại trong danh sách: ${JSON.stringify(allowedTags)}. Quan sát trực tiếp ảnh thumbnail hqdefault.jpg đi kèm: Phim AI (đồ họa tả thực/3D AI rendering, ánh sáng volumetric/cinematic, da tóc khối mịn, KHÔNG nét viền mực đen) vs HH2D (tranh vẽ 2D Manhua/Motion Comic/Anime 2D, tô màu mảng phẳng cel-shading, CÓ đường viền nét vẽ lineart rõ ràng).`
+        : `Phân loại ${chunk.length} video đại diện sau đây vào ĐÚNG 1 thể loại phù hợp nhất trong danh sách cho phép của người dùng: ${JSON.stringify(allowedTags)}. Dựa vào tiêu đề, mô tả, tags và ảnh thumbnail đi kèm để chọn nhãn chuẩn xác nhất.`,
     },
   ];
 
@@ -407,7 +418,7 @@ Thumbnail attached: ${imagePart ? 'YES' : 'NO'}`,
         model: modelName,
         contents,
         config: {
-          systemInstruction: MULTIMODAL_SYSTEM_INSTRUCTION,
+          systemInstruction: dynamicInstruction,
           responseMimeType: 'application/json',
           responseSchema: batchSchema,
           temperature: 0.1,

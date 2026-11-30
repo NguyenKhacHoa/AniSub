@@ -23,11 +23,12 @@ import { Button } from '@/components/ui/button';
 import { VideoThumbnail } from '@/components/workspace/VideoThumbnail';
 import {
   CINEMA_FORMAT_STYLES,
-  GENRE_DOT_STYLES,
   PRIMARY_GENRE_OPTIONS,
+  UNASSIGNED_CATEGORY_LABEL,
   formatDuration,
   formatRelativeTimeVi,
   formatViewCountVi,
+  getCategoryBadgeStyle,
   getProgressPercent,
   isTheatricalMovieVideo,
   normalizeHotBadge,
@@ -44,6 +45,8 @@ interface StructuredCinemaRowsProps {
   videos: CinemaVideoItem[];
   activeVideoId: string | null;
   viewMode: WorkspaceViewMode;
+  categoryNames?: string[];
+  categoryColorMap?: Record<string, string>;
   sectionHeading?: string;
   sectionSubtitle?: string;
   isLoadingExplore?: boolean;
@@ -103,6 +106,8 @@ interface MovieCardProps {
   isQueued?: boolean;
   isChannelSubscribed: boolean;
   isSubscribing: boolean;
+  categoryNames?: string[];
+  categoryColor?: string | null;
   onSelectVideo: (video: CinemaVideoItem) => void;
   onCycleVideoGenre?: (
     video: CinemaVideoItem,
@@ -122,6 +127,8 @@ const MovieCard = React.memo(function MovieCard({
   isQueued = false,
   isChannelSubscribed,
   isSubscribing,
+  categoryNames,
+  categoryColor,
   onSelectVideo,
   onCycleVideoGenre,
   onToggleWatchLater,
@@ -133,17 +140,20 @@ const MovieCard = React.memo(function MovieCard({
     video.progress_seconds,
     video.duration_seconds,
   );
+  const cyclePool =
+    categoryNames && categoryNames.length > 0
+      ? categoryNames
+      : PRIMARY_GENRE_OPTIONS;
   const currentPrimaryGenre: PrimaryGenreTag =
-    video.detected_genre &&
-    PRIMARY_GENRE_OPTIONS.includes(video.detected_genre as PrimaryGenreTag)
-      ? (video.detected_genre as PrimaryGenreTag)
-      : 'HH2D';
+    video.detected_genre && video.detected_genre.trim().length > 0
+      ? video.detected_genre
+      : UNASSIGNED_CATEGORY_LABEL;
+  const currentIdx = cyclePool.findIndex(
+    (c) => c.toLowerCase() === currentPrimaryGenre.toLowerCase(),
+  );
   const nextGenre: PrimaryGenreTag =
-    PRIMARY_GENRE_OPTIONS[
-      (PRIMARY_GENRE_OPTIONS.indexOf(currentPrimaryGenre) + 1) %
-        PRIMARY_GENRE_OPTIONS.length
-    ];
-  const genreStyle = GENRE_DOT_STYLES[currentPrimaryGenre];
+    cyclePool[(currentIdx + 1) % cyclePool.length] ?? cyclePool[0] ?? 'HH2D';
+  const genreStyle = getCategoryBadgeStyle(currentPrimaryGenre, categoryColor);
 
   return (
     <div
@@ -392,6 +402,8 @@ export function StructuredCinemaRows({
   videos,
   activeVideoId,
   viewMode,
+  categoryNames,
+  categoryColorMap,
   sectionHeading,
   sectionSubtitle,
   isLoadingExplore = false,
@@ -861,6 +873,12 @@ export function StructuredCinemaRows({
                   selectedChannelIds?.has(video.channel_id),
                 )}
                 isSubscribing={subscribingChannelId === video.channel_id}
+                categoryNames={categoryNames}
+                categoryColor={
+                  video.detected_genre
+                    ? categoryColorMap?.[video.detected_genre]
+                    : undefined
+                }
                 onSelectVideo={onSelectVideo}
                 onCycleVideoGenre={onCycleVideoGenre}
                 onToggleWatchLater={onToggleWatchLater}

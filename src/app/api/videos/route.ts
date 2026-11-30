@@ -2,7 +2,7 @@ import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/server';
 import { verifyWhitelistedUser } from '@/lib/auth/whitelist';
 import {
-  PRIMARY_GENRE_OPTIONS,
+  UNASSIGNED_CATEGORY_LABEL,
   computeChannelHotnessBaselines,
   computeVideoHotness,
   normalizeHotBadge,
@@ -15,34 +15,34 @@ const DB_FETCH_BATCH_SIZE = 1000;
 export const dynamic = 'force-dynamic';
 
 function normalizeChannelTags(
+  assignedCategories: string[] | null | undefined,
   genreTags: string[] | null | undefined,
   fallbackSingle: string | null | undefined,
 ): PrimaryGenreTag[] {
+  const source =
+    Array.isArray(assignedCategories) && assignedCategories.length > 0
+      ? assignedCategories
+      : Array.isArray(genreTags) && genreTags.length > 0
+        ? genreTags
+        : fallbackSingle && fallbackSingle.trim()
+          ? [fallbackSingle.trim()]
+          : [];
+
   const set = new Set<PrimaryGenreTag>();
-  for (const tag of genreTags ?? []) {
-    if (PRIMARY_GENRE_OPTIONS.includes(tag as PrimaryGenreTag)) {
-      set.add(tag as PrimaryGenreTag);
-    }
-  }
-  if (
-    set.size === 0 &&
-    fallbackSingle &&
-    PRIMARY_GENRE_OPTIONS.includes(fallbackSingle as PrimaryGenreTag)
-  ) {
-    set.add(fallbackSingle as PrimaryGenreTag);
-  }
-  if (set.size === 0) {
-    set.add('HH2D');
+  for (const raw of source) {
+    const cleaned = String(raw ?? '').trim();
+    if (!cleaned || cleaned === UNASSIGNED_CATEGORY_LABEL) continue;
+    set.add(cleaned === '2D' ? 'HH2D' : cleaned);
   }
   return Array.from(set);
 }
 
 function parseGenreParam(raw: string | null): PrimaryGenreTag | 'all' {
   const val = raw?.trim();
-  if (!val || val === 'all' || val === 'Tất cả') return 'all';
-  if (val === 'Phim AI') return 'Phim AI';
-  if (val === 'HH2D') return 'HH2D';
-  return 'all';
+  if (!val || val === 'all' || val === 'Tất cả' || val === 'Tất cả thể loại') {
+    return 'all';
+  }
+  return val;
 }
 
 function parseTabParam(
@@ -163,23 +163,34 @@ export async function GET(request: Request) {
     channel_id: string;
     genre_tag: string;
     genre_tags?: string[] | null;
+    assigned_categories?: string[] | null;
   }> = [];
 
-  const ucWithMulti = await admin
+  const ucWithAssigned = await admin
     .from('user_channels')
-    .select('channel_id, genre_tag, genre_tags')
+    .select('channel_id, genre_tag, genre_tags, assigned_categories')
     .eq('user_id', auth.userId)
     .eq('is_selected', true);
 
-  if (ucWithMulti.error) {
-    const ucFallback = await admin
+  if (ucWithAssigned.error) {
+    const ucWithMulti = await admin
       .from('user_channels')
-      .select('channel_id, genre_tag')
+      .select('channel_id, genre_tag, genre_tags')
       .eq('user_id', auth.userId)
       .eq('is_selected', true);
-    userChannels = ucFallback.data ?? [];
+
+    if (ucWithMulti.error) {
+      const ucFallback = await admin
+        .from('user_channels')
+        .select('channel_id, genre_tag')
+        .eq('user_id', auth.userId)
+        .eq('is_selected', true);
+      userChannels = ucFallback.data ?? [];
+    } else {
+      userChannels = ucWithMulti.data ?? [];
+    }
   } else {
-    userChannels = ucWithMulti.data ?? [];
+    userChannels = ucWithAssigned.data ?? [];
   }
 
   if (userChannels.length === 0) {
@@ -194,15 +205,18 @@ export async function GET(request: Request) {
   for (const uc of userChannels) {
     channelTagsMap.set(
       uc.channel_id,
-      normalizeChannelTags(uc.genre_tags, uc.genre_tag),
+      normalizeChannelTags(uc.assigned_categories, uc.genre_tags, uc.genre_tag),
     );
   }
 
   const eligibleChannelIds = userChannels
     .filter((uc) => {
       if (genre === 'all') return true;
-      const tags = channelTagsMap.get(uc.channel_id) ?? ['HH2D'];
-      return tags.includes(genre);
+      const tags = channelTagsMap.get(uc.channel_id) ?? [];
+      if (genre === UNASSIGNED_CATEGORY_LABEL) {
+        return tags.length === 0;
+      }
+      return tags.some((t) => t.toLowerCase() === genre.toLowerCase());
     })
     .map((uc) => uc.channel_id);
 
@@ -269,10 +283,6 @@ export async function GET(request: Request) {
         .in('channel_id', eligibleChannelIds)
         .eq('is_short', false);
 
-      if (genre !== 'all') {
-        qBuilder = qBuilder.eq('detected_genre', genre);
-      }
-
       if (!showTrailers) {
         qBuilder = qBuilder.neq('video_type', 'trailer');
       }
@@ -331,7 +341,7 @@ export async function GET(request: Request) {
     .filter((v) => v.is_unavailable !== true)
     .map((v) => {
       const progress = progressMap.get(v.video_id);
-      const chTags = channelTagsMap.get(v.channel_id) ?? ['HH2D'];
+      const chTags = channelTagsMap.get(v.channel_id) ?? [];
       const storedBadge = normalizeHotBadge(v.hot_badge);
       const storedScore =
         typeof v.hot_score === 'number' && v.hot_score > 0 ? v.hot_score : 0;
@@ -349,6 +359,26 @@ export async function GET(request: Request) {
             nowMs,
           );
 
+      const rawGenre =
+        String(v.detected_genre ?? '').trim() === '2D'
+          ? 'HH2D'
+          : String(v.detected_genre ?? '').trim();
+      let resolvedGenre: string;
+      if (chTags.length === 0) {
+        resolvedGenre = UNASSIGNED_CATEGORY_LABEL;
+      } else if (chTags.length === 1) {
+        resolvedGenre = chTags[0];
+      } else if (
+        rawGenre &&
+        chTags.some((t) => t.toLowerCase() === rawGenre.toLowerCase())
+      ) {
+        resolvedGenre =
+          chTags.find((t) => t.toLowerCase() === rawGenre.toLowerCase()) ??
+          chTags[0];
+      } else {
+        resolvedGenre = chTags[0];
+      }
+
       return {
         ...v,
         youtube_playlist_id: v.youtube_playlist_id ?? null,
@@ -362,16 +392,18 @@ export async function GET(request: Request) {
         hot_score: hasStoredHot ? storedScore : (fallbackHot?.hot_score ?? 0),
         is_upcoming: v.is_upcoming === true,
         scheduled_start_at: v.scheduled_start_at ?? null,
-        detected_genre:
-          v.detected_genre === 'Phim AI' || v.detected_genre === 'HH2D'
-            ? v.detected_genre
-            : chTags[0],
+        detected_genre: resolvedGenre,
         channel_title: channelTitleMap.get(v.channel_id) ?? v.channel_id,
         progress_seconds: progress?.progress_seconds ?? 0,
         is_completed: progress?.is_completed ?? false,
         last_watched_at: progress?.last_watched_at ?? null,
       };
-    });
+    })
+    .filter((v) =>
+      genre === 'all'
+        ? true
+        : v.detected_genre.toLowerCase() === genre.toLowerCase(),
+    );
 
   return NextResponse.json(
     {

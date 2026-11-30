@@ -3,7 +3,6 @@ import { createAdminClient } from '@/lib/supabase/server';
 import { verifyWhitelistedUser } from '@/lib/auth/whitelist';
 import { loadWorkspaceDataForUser } from '@/lib/workspace/loader';
 import {
-  CHANNEL_DEFAULT_CATEGORIES,
   mapDefaultCategoryToGenre,
   type ChannelDefaultCategory,
 } from '@/types/workspace';
@@ -38,14 +37,10 @@ export async function POST(request: Request) {
   }
 
   const channelId = body.channelId?.trim();
-  const defaultCategory = body.defaultCategory;
+  const rawCategory = body.defaultCategory?.trim();
   const applyToExisting = body.applyToExisting !== false;
 
-  if (
-    !channelId ||
-    !defaultCategory ||
-    !CHANNEL_DEFAULT_CATEGORIES.includes(defaultCategory)
-  ) {
+  if (!channelId || !rawCategory) {
     return NextResponse.json(
       { error: 'Thiếu channelId hoặc defaultCategory không hợp lệ.' },
       { status: 400 },
@@ -53,48 +48,50 @@ export async function POST(request: Request) {
   }
 
   const admin = createAdminClient();
-  const lockedGenre = mapDefaultCategoryToGenre(defaultCategory);
-  let warning: string | null = null;
+  const mappedLegacy = mapDefaultCategoryToGenre(rawCategory);
+  const lockedGenre =
+    rawCategory === 'AUTO'
+      ? null
+      : (mappedLegacy ?? rawCategory);
+  const warning: string | null = null;
 
-  // 1. Lưu `default_category` trên bảng `public.channels`
-  const { error: chErr } = await admin
-    .from('channels')
-    .update({
-      default_category: defaultCategory,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('channel_id', channelId);
-
-  if (chErr) {
-    warning =
-      'Cột default_category chưa tồn tại trên bảng channels. Hãy chạy SQL ALTER TABLE trong docs/03-DATABASE.md để lưu khóa kênh bền vững.';
-  }
-
-  // 2. Đồng bộ `user_channels` của user để khớp ngay với khóa kênh
+  // 1. Lưu khóa danh mục riêng cho từng user trên `public.user_channels` (không ghi đè cấu hình của user khác)
   if (lockedGenre) {
     const { error: ucErr } = await admin
       .from('user_channels')
       .update({
+        assigned_categories: [lockedGenre],
         genre_tag: lockedGenre,
         genre_tags: [lockedGenre],
-      })
+      } as never)
       .eq('user_id', auth.userId)
       .eq('channel_id', channelId);
 
     if (ucErr) {
       await admin
         .from('user_channels')
-        .update({ genre_tag: lockedGenre })
+        .update({ genre_tag: lockedGenre, genre_tags: [lockedGenre] })
         .eq('user_id', auth.userId)
         .eq('channel_id', channelId);
     }
   } else {
-    // Chế độ AUTO: mở đa nhãn đầy đủ để bộ phân loại Tầng 2 xử lý
+    // Chế độ AUTO: lấy danh sách thể loại hiện có của user để AI tự phân loại
+    const { data: userCats } = await admin
+      .from('user_categories')
+      .select('name')
+      .eq('user_id', auth.userId)
+      .order('sort_order', { ascending: true });
+    const allCatNames =
+      userCats && userCats.length >= 2
+        ? userCats.map((c) => c.name)
+        : ['Phim AI', 'HH2D'];
+
     await admin
       .from('user_channels')
       .update({
-        genre_tags: ['Phim AI', 'HH2D'],
-      })
+        assigned_categories: allCatNames,
+        genre_tags: allCatNames,
+      } as never)
       .eq('user_id', auth.userId)
       .eq('channel_id', channelId);
   }
@@ -136,7 +133,7 @@ export async function POST(request: Request) {
   return NextResponse.json({
     ok: true,
     channelId,
-    defaultCategory,
+    defaultCategory: rawCategory,
     lockedGenre,
     updatedVideosCount,
     warning,

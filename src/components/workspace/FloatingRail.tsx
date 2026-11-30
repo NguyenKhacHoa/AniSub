@@ -27,8 +27,9 @@ import {
   type AniSubThemeId,
 } from '@/components/providers/ThemeProvider';
 import {
-  GENRE_DOT_STYLES,
+  getCategoryBadgeStyle,
   type GenreFilter,
+  type UserCategoryItem,
   type WorkspaceAuthStatus,
   type WorkspaceViewMode,
 } from '@/types/workspace';
@@ -38,6 +39,7 @@ interface FloatingRailProps {
   onChangeViewMode: (mode: WorkspaceViewMode) => void;
   genreFilter: GenreFilter;
   onChangeGenreFilter: (genre: GenreFilter) => void;
+  availableCategories?: UserCategoryItem[];
   isVaultOpen: boolean;
   onOpenVault: () => void;
   selectedChannelCount: number;
@@ -54,16 +56,12 @@ interface FloatingRailProps {
   onBrandReload?: () => void;
 }
 
-const GENRE_DOTS: Array<Extract<GenreFilter, 'Phim AI' | 'HH2D'>> = [
-  'Phim AI',
-  'HH2D',
-];
-
 export function FloatingRail({
   viewMode,
   onChangeViewMode,
   genreFilter,
   onChangeGenreFilter,
+  availableCategories = [],
   isVaultOpen,
   onOpenVault,
   selectedChannelCount,
@@ -106,9 +104,7 @@ export function FloatingRail({
     return () => document.removeEventListener('mousedown', handleOutside);
   }, []);
 
-  const handleToggleGenreDot = (
-    genre: Extract<GenreFilter, 'Phim AI' | 'HH2D'>,
-  ) => {
+  const handleToggleGenreDot = (genre: string) => {
     onChangeGenreFilter(genreFilter === genre ? 'all' : genre);
   };
 
@@ -363,8 +359,8 @@ export function FloatingRail({
             )}
           </nav>
 
-          {/* Chỉ hiển thị khối THỂ LOẠI (Phim AI / HH2D) khi đang ở không gian Đã đăng ký */}
-          {viewMode === 'cinema' && (
+          {/* Chỉ hiển thị khối THỂ LOẠI động khi đang ở không gian Đã đăng ký */}
+          {viewMode === 'cinema' && availableCategories.length > 0 && (
             <>
               <div className="my-0.5 h-px w-full bg-[var(--border-subtle)]" />
 
@@ -381,15 +377,15 @@ export function FloatingRail({
                     Thể loại
                   </span>
                 )}
-                {GENRE_DOTS.map((genre) => {
-                  const style = GENRE_DOT_STYLES[genre];
-                  const isSelected = genreFilter === genre;
+                {availableCategories.slice(0, 8).map((cat) => {
+                  const style = getCategoryBadgeStyle(cat.name, cat.color);
+                  const isSelected = genreFilter === cat.name;
 
                   return (
                     <button
-                      key={genre}
+                      key={cat.id || cat.name}
                       type="button"
-                      onClick={() => handleToggleGenreDot(genre)}
+                      onClick={() => handleToggleGenreDot(cat.name)}
                       aria-pressed={isSelected}
                       title={`Lọc nhanh: ${style.label}`}
                       className={`flex h-9 items-center rounded-xl transition-colors cursor-pointer ${

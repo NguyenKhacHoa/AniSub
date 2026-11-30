@@ -35,8 +35,8 @@ import { AiCinemaInsightPanel } from '@/components/workspace/AiCinemaInsightPane
 import { TheaterQueuePanel } from '@/components/workspace/TheaterQueuePanel';
 import { useYouTubePlayer } from '@/hooks/useYouTubePlayer';
 import {
-  GENRE_DOT_STYLES,
   formatDuration,
+  getCategoryBadgeStyle,
   getProgressPercent,
   type CinemaVideoItem,
 } from '@/types/workspace';
@@ -582,10 +582,9 @@ export function TheaterStage({
   const progressPercent = getProgressPercent(currentTime, effectiveDuration);
   const isCompletedLive = video.is_completed || progressPercent >= 90;
 
-  const genreStyle =
-    video.detected_genre === 'Phim AI' || video.detected_genre === 'HH2D'
-      ? GENRE_DOT_STYLES[video.detected_genre]
-      : null;
+  const genreStyle = video.detected_genre
+    ? getCategoryBadgeStyle(video.detected_genre)
+    : null;
 
   const fetchAiInsight = useCallback(
     async (forceRefresh = false) => {

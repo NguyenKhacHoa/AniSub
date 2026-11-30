@@ -17,11 +17,11 @@ import {
 import { Button } from '@/components/ui/button';
 import { VideoThumbnail } from '@/components/workspace/VideoThumbnail';
 import {
-  GENRE_DOT_STYLES,
   computeShuffleScore,
   computeViewsPerHour,
   formatRelativeTimeVi,
   formatViewCountVi,
+  getCategoryBadgeStyle,
   normalizeHotBadge,
   type CinemaVideoItem,
   type SortOption,
@@ -36,6 +36,7 @@ interface SeriesGridProps {
   activeSeriesKey: string | null;
   totalEpisodesCount: number;
   seriesStatuses: Record<string, UserSeriesStatus>;
+  categoryColorMap?: Record<string, string>;
   sortBy?: SortOption;
   shuffleSeed?: number;
   onSelectSeries: (series: SeriesGroup) => void;
@@ -55,6 +56,7 @@ interface SeriesCardProps {
   status: UserSeriesStatus | null;
   isHiddenView: boolean;
   isQueued?: boolean;
+  categoryColor?: string | null;
   onSelectSeries: (series: SeriesGroup) => void;
   onUpdateSeriesStatus: (
     series: SeriesGroup,
@@ -70,12 +72,13 @@ const SeriesCard = React.memo(function SeriesCard({
   status,
   isHiddenView,
   isQueued = false,
+  categoryColor,
   onSelectSeries,
   onUpdateSeriesStatus,
   onVideoUnavailable,
   onAddToQueue,
 }: SeriesCardProps) {
-  const genreStyle = GENRE_DOT_STYLES[series.detectedGenre];
+  const genreStyle = getCategoryBadgeStyle(series.detectedGenre, categoryColor);
   const isFollowing = status === 'following';
 
   return (
@@ -330,6 +333,7 @@ export function SeriesGrid({
   activeSeriesKey,
   totalEpisodesCount,
   seriesStatuses,
+  categoryColorMap,
   sortBy = 'newest',
   shuffleSeed = 1,
   onSelectSeries,
@@ -553,6 +557,7 @@ export function SeriesGrid({
                 isQueued={Boolean(
                   queuedVideoIds?.has(series.recommendedEpisode.video.video_id),
                 )}
+                categoryColor={categoryColorMap?.[series.detectedGenre]}
                 onSelectSeries={onSelectSeries}
                 onUpdateSeriesStatus={onUpdateSeriesStatus}
                 onVideoUnavailable={onVideoUnavailable}

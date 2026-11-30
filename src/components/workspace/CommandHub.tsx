@@ -20,11 +20,12 @@ import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import {
   CINEMA_FORMAT_STYLES,
-  GENRE_DOT_STYLES,
+  getCategoryBadgeStyle,
   type CinemaFormatFilter,
   type GenreFilter,
   type SortOption,
   type TheatricalCategoryFilter,
+  type UserCategoryItem,
   type VideoTypeFilter,
   type WorkspaceViewMode,
 } from '@/types/workspace';
@@ -40,6 +41,7 @@ interface CommandHubProps {
   onToggleTrailers: (checked: boolean) => void;
   genreFilter: GenreFilter;
   onChangeGenreFilter: (genre: GenreFilter) => void;
+  availableCategories?: UserCategoryItem[];
   cinemaFormatFilter?: CinemaFormatFilter;
   onChangeCinemaFormatFilter?: (fmt: CinemaFormatFilter) => void;
   theatricalCategory?: TheatricalCategoryFilter;
@@ -57,12 +59,6 @@ interface CommandHubProps {
   isDeltaSyncing?: boolean;
   onTriggerDeltaSync?: () => void;
 }
-
-const GENRE_PILLS: Array<{ value: GenreFilter; label: string }> = [
-  { value: 'all', label: 'Tất cả thể loại' },
-  { value: 'Phim AI', label: 'Phim AI' },
-  { value: 'HH2D', label: 'HH2D' },
-];
 
 const CINEMA_FORMAT_PILLS: Array<{ value: CinemaFormatFilter; label: string }> =
   [
@@ -104,6 +100,7 @@ export function CommandHub({
   onToggleTrailers,
   genreFilter,
   onChangeGenreFilter,
+  availableCategories = [],
   cinemaFormatFilter = 'all',
   onChangeCinemaFormatFilter,
   theatricalCategory = 'all',
@@ -465,38 +462,54 @@ export function CommandHub({
             aria-label="Bộ lọc danh sách phim"
             className="flex flex-wrap items-center gap-2"
           >
-            {GENRE_PILLS.map((pill) => {
-              const active = genreFilter === pill.value;
-              const style =
-                pill.value !== 'all' ? GENRE_DOT_STYLES[pill.value] : null;
+            {(() => {
+              const dynamicPills: Array<{
+                value: GenreFilter;
+                label: string;
+                color?: string | null;
+              }> = [
+                { value: 'all', label: 'Tất cả thể loại', color: null },
+                ...availableCategories.map((cat) => ({
+                  value: cat.name as GenreFilter,
+                  label: cat.name,
+                  color: cat.color,
+                })),
+              ];
+              return dynamicPills.map((pill) => {
+                const active = genreFilter === pill.value;
+                const style =
+                  pill.value !== 'all'
+                    ? getCategoryBadgeStyle(pill.label, pill.color)
+                    : null;
 
-              return (
-                <button
-                  key={pill.value}
-                  type="button"
-                  aria-pressed={active}
-                  onClick={() =>
-                    startFilterTransition(() =>
-                      onChangeGenreFilter(pill.value),
-                    )
-                  }
-                  className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors cursor-pointer ${
-                    active
-                      ? style
-                        ? `${style.badgeClass} ring-1 ring-current`
-                        : 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--accent-foreground)]'
-                      : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  {style && (
-                    <span
-                      className={`size-2 rounded-full ${style.dotClass}`}
-                    />
-                  )}
-                  <span>{pill.label}</span>
-                </button>
-              );
-            })}
+                return (
+                  <button
+                    key={pill.value}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() =>
+                      startFilterTransition(() =>
+                        onChangeGenreFilter(pill.value),
+                      )
+                    }
+                    className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors cursor-pointer ${
+                      active
+                        ? style
+                          ? `${style.badgeClass} ring-1 ring-current`
+                          : 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--accent-foreground)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {style && (
+                      <span
+                        className={`size-2 rounded-full ${style.dotClass}`}
+                      />
+                    )}
+                    <span>{pill.label}</span>
+                  </button>
+                );
+              });
+            })()}
 
             {/* Bộ chọn Sắp xếp nhanh (Mới nhất / Dài nhất / Tên A-Z) */}
             {onChangeSortBy && (

@@ -9,6 +9,7 @@ import {
 import type {
   ChannelWithSelection,
   CinemaVideoItem,
+  UserCategoryItem,
   WorkspaceAuthStatus,
 } from '@/types/workspace';
 import type { UserSeriesStatus } from '@/types/database';
@@ -21,6 +22,7 @@ export default async function HomePage() {
   let isAdmin = false;
   let pendingRequestsCount = 0;
   let initialChannels: ChannelWithSelection[] = [];
+  let initialCategories: UserCategoryItem[] = [];
   let initialVideos: CinemaVideoItem[] = [];
   let initialSeriesStatuses: Record<string, UserSeriesStatus> = {};
   let initialWatchLaterIds: string[] = [];
@@ -87,6 +89,7 @@ export default async function HomePage() {
                 initialLimit: 90,
               });
               initialChannels = workspaceData.channels;
+              initialCategories = workspaceData.categories;
               initialVideos = workspaceData.videos;
               initialSeriesStatuses = workspaceData.seriesStatuses;
               initialWatchLaterIds = workspaceData.watchLaterIds;
@@ -126,6 +129,7 @@ export default async function HomePage() {
       initialAuthStatus={authStatus}
       initialUser={initialUser}
       initialChannels={initialChannels}
+      initialCategories={initialCategories}
       initialVideos={initialVideos}
       initialSeriesStatuses={initialSeriesStatuses}
       initialWatchLaterIds={initialWatchLaterIds}

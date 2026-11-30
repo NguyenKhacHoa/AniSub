@@ -86,22 +86,40 @@ CREATE POLICY "Authenticated users can read channels"
   TO authenticated
   USING (TRUE);
 
--- 4. Bảng Kênh yêu thích của từng User (Whitelist cá nhân & Phân loại đa nhãn kênh)
+-- 4. Bảng Kênh yêu thích của từng User (Multi-User Whitelist cá nhân & Phân loại thể loại động)
 CREATE TABLE public.user_channels (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
   channel_id TEXT NOT NULL REFERENCES public.channels(channel_id) ON DELETE CASCADE,
-  is_selected BOOLEAN DEFAULT FALSE, -- TRUE = Hiển thị trên bảng tin rạp phim
-  genre_tag TEXT DEFAULT 'HH2D', -- Nhãn chính: 'Phim AI' | 'HH2D'
-  genre_tags TEXT[] DEFAULT ARRAY['HH2D']::TEXT[], -- Mảng đa nhãn: {'Phim AI','HH2D'}
+  is_selected BOOLEAN DEFAULT FALSE, -- TRUE = Hiển thị trên bảng tin rạp phim của user
+  is_subscribed BOOLEAN DEFAULT FALSE, -- Đồng bộ trạng thái bật kênh riêng theo user
+  genre_tag TEXT DEFAULT 'HH2D', -- Nhãn chính đầu tiên (tương thích ngược)
+  genre_tags TEXT[] DEFAULT ARRAY['HH2D']::TEXT[], -- Mảng đa nhãn động (tương thích ngược)
+  assigned_categories TEXT[] DEFAULT '{}'::TEXT[], -- Danh sách thể loại tùy chỉnh user gán cho kênh
   created_at TIMESTAMPTZ DEFAULT NOW(),
   UNIQUE(user_id, channel_id)
 );
 
--- Migration tinh gọn sang 2 nhãn ('Phim AI', 'HH2D') cho DB cũ:
--- UPDATE public.videos SET detected_genre = 'HH2D' WHERE detected_genre NOT IN ('Phim AI', 'HH2D');
--- UPDATE public.user_channels SET genre_tag = 'HH2D' WHERE genre_tag NOT IN ('Phim AI', 'HH2D');
--- UPDATE public.user_channels SET genre_tags = ARRAY['HH2D']::TEXT[] WHERE genre_tags IS NULL OR array_length(genre_tags, 1) IS NULL;
+-- 4b. Bảng Bộ Thể Loại Tùy Chỉnh của từng User (Multi-User Dynamic Categories)
+CREATE TABLE IF NOT EXISTS public.user_categories (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  color TEXT DEFAULT 'violet',
+  sort_order INTEGER DEFAULT 0,
+  created_at TIMESTAMPTZ DEFAULT NOW(),
+  UNIQUE(user_id, name)
+);
+
+ALTER TABLE public.user_categories ENABLE ROW LEVEL SECURITY;
+CREATE POLICY "Users manage own categories"
+  ON public.user_categories FOR ALL
+  TO authenticated
+  USING (auth.uid() = user_id)
+  WITH CHECK (auth.uid() = user_id);
+
+GRANT ALL ON public.user_categories TO service_role;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.user_categories TO authenticated;
 
 ALTER TABLE public.user_channels ENABLE ROW LEVEL SECURITY;
 CREATE POLICY "Users manage own channel selections"

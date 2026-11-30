@@ -19,6 +19,8 @@ import {
   type SeriesGroup,
 } from '@/lib/series-parser';
 import {
+  DEFAULT_USER_CATEGORIES,
+  UNASSIGNED_CATEGORY_LABEL,
   computeShuffleScore,
   computeViewsPerHour,
   isTheatricalMovieVideo,
@@ -27,6 +29,7 @@ import {
   matchesTheatricalSafeCategory,
   normalizeHotBadge,
   resolveCinemaFormat,
+  type CategoryColorKey,
   type ChannelDefaultCategory,
   type ChannelWithSelection,
   type CinemaFormatFilter,
@@ -35,6 +38,7 @@ import {
   type PrimaryGenreTag,
   type SortOption,
   type TheatricalCategoryFilter,
+  type UserCategoryItem,
   type VideoTypeFilter,
   type WorkspaceAuthStatus,
   type WorkspaceViewMode,
@@ -58,6 +62,7 @@ interface UnifiedCinemaWorkspaceProps {
   initialAuthStatus: WorkspaceAuthStatus;
   initialUser: InitialWorkspaceUser | null;
   initialChannels?: ChannelWithSelection[];
+  initialCategories?: UserCategoryItem[];
   initialVideos?: CinemaVideoItem[];
   initialSeriesStatuses?: Record<string, UserSeriesStatus>;
   initialWatchLaterIds?: string[];
@@ -137,6 +142,7 @@ export function UnifiedCinemaWorkspace({
   initialAuthStatus,
   initialUser,
   initialChannels = [],
+  initialCategories = [],
   initialVideos = [],
   initialSeriesStatuses = {},
   initialWatchLaterIds = [],
@@ -158,6 +164,82 @@ export function UnifiedCinemaWorkspace({
   const [user, setUser] = useState<InitialWorkspaceUser | null>(initialUser);
   const [channels, setChannels] =
     useState<ChannelWithSelection[]>(initialChannels);
+  const [userCategories, setUserCategories] = useState<UserCategoryItem[]>(
+    () =>
+      initialCategories.length > 0
+        ? initialCategories
+        : DEFAULT_USER_CATEGORIES.map((c, idx) => ({
+            id: `default-${idx}`,
+            name: c.name,
+            color: c.color,
+            sort_order: idx,
+          })),
+  );
+
+  // Bản đồ màu thể loại (`name -> color`) cho badge trên toàn giao diện
+  const categoryColorMap = useMemo(() => {
+    const map: Record<string, string> = {};
+    for (const cat of userCategories) {
+      map[cat.name] = cat.color;
+    }
+    return map;
+  }, [userCategories]);
+
+  // Thanh lọc thể loại trên CommandHub & FloatingRail chỉ hiển thị các thể loại
+  // thực sự đang được dùng bởi các kênh đang kích hoạt (hoặc toàn bộ bộ nhãn nếu chưa bật kênh nào)
+  const activeChannelCategories = useMemo<UserCategoryItem[]>(() => {
+    const selected = channels.filter((c) => c.is_selected);
+    if (selected.length === 0) return userCategories;
+
+    const usedLower = new Set<string>();
+    let hasUnassigned = false;
+    for (const ch of selected) {
+      const tags = ch.assigned_categories ?? ch.genre_tags ?? [];
+      if (tags.length === 0) {
+        hasUnassigned = true;
+      } else {
+        for (const t of tags) {
+          usedLower.add(t.toLowerCase());
+        }
+      }
+    }
+
+    const filtered = userCategories.filter((cat) =>
+      usedLower.has(cat.name.toLowerCase()),
+    );
+    const knownLower = new Set(filtered.map((c) => c.name.toLowerCase()));
+
+    // Giữ lại các nhãn tùy chỉnh đang có trên kênh nhưng chưa có trong userCategories
+    for (const ch of selected) {
+      for (const t of ch.assigned_categories ?? ch.genre_tags ?? []) {
+        if (!knownLower.has(t.toLowerCase())) {
+          knownLower.add(t.toLowerCase());
+          filtered.push({
+            id: `channel-tag-${t}`,
+            name: t,
+            color: 'violet',
+            sort_order: filtered.length,
+          });
+        }
+      }
+    }
+
+    if (hasUnassigned && !knownLower.has(UNASSIGNED_CATEGORY_LABEL.toLowerCase())) {
+      filtered.push({
+        id: 'unassigned-chung',
+        name: UNASSIGNED_CATEGORY_LABEL,
+        color: 'slate',
+        sort_order: 999,
+      });
+    }
+
+    return filtered.length > 0 ? filtered : userCategories;
+  }, [channels, userCategories]);
+
+  const categoryNames = useMemo(
+    () => userCategories.map((c) => c.name),
+    [userCategories],
+  );
   // Full-Catalog In-Memory Store: giữ 100% toàn bộ video trong kho để lọc tức thì 0ms
   const [allVideos, setAllVideos] = useState<CinemaVideoItem[]>(initialVideos);
   const [seriesStatuses, setSeriesStatuses] = useState<
@@ -1235,10 +1317,13 @@ export function UnifiedCinemaWorkspace({
 
   const handleToggleChannel = (channelId: string, nextSelected: boolean) => {
     const current = channels.find((c) => c.channel_id === channelId);
+    const defaultFallback = userCategories[0]?.name
+      ? [userCategories[0].name]
+      : [];
     const genreTags: PrimaryGenreTag[] =
       current?.genre_tags && current.genre_tags.length > 0
         ? current.genre_tags
-        : ['HH2D'];
+        : defaultFallback;
     void persistChannelToggle(channelId, nextSelected, genreTags);
   };
 
@@ -1249,23 +1334,151 @@ export function UnifiedCinemaWorkspace({
     const current = channels.find((c) => c.channel_id === channelId);
     if (!current) return;
 
-    const currentTags =
-      current.genre_tags && current.genre_tags.length > 0
-        ? current.genre_tags
-        : (['HH2D'] as PrimaryGenreTag[]);
-
-    const exists = currentTags.includes(tag);
-    if (exists && currentTags.length === 1) {
-      toast.warning('Mỗi kênh đang bật cần giữ ít nhất 1 thể loại.');
-      return;
-    }
+    const currentTags = current.genre_tags ?? [];
+    const exists = currentTags.some(
+      (t) => t.toLowerCase() === tag.toLowerCase(),
+    );
 
     const nextTags = exists
-      ? currentTags.filter((t) => t !== tag)
+      ? currentTags.filter((t) => t.toLowerCase() !== tag.toLowerCase())
       : [...currentTags, tag];
 
     void persistChannelToggle(channelId, current.is_selected, nextTags);
   };
+
+  const handleCreateCategory = useCallback(
+    async (name: string, color: CategoryColorKey): Promise<boolean> => {
+      try {
+        const res = await fetch('/api/categories', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name, color }),
+        });
+        const payload = (await res.json().catch(() => ({}))) as {
+          category?: UserCategoryItem;
+          error?: string;
+        };
+        if (!res.ok || !payload.category) {
+          toast.error(payload.error || 'Không thể tạo thể loại mới.');
+          return false;
+        }
+        setUserCategories((prev) => [...prev, payload.category!]);
+        toast.success(`Đã thêm thể loại "${payload.category.name}".`);
+        return true;
+      } catch {
+        toast.error('Lỗi kết nối khi tạo thể loại mới.');
+        return false;
+      }
+    },
+    [],
+  );
+
+  const handleUpdateCategory = useCallback(
+    async (
+      id: string,
+      name: string,
+      color: CategoryColorKey,
+    ): Promise<boolean> => {
+      try {
+        const res = await fetch('/api/categories', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id, name, color }),
+        });
+        const payload = (await res.json().catch(() => ({}))) as {
+          category?: UserCategoryItem;
+          previousName?: string;
+          error?: string;
+        };
+        if (!res.ok || !payload.category) {
+          toast.error(payload.error || 'Không thể cập nhật thể loại.');
+          return false;
+        }
+        const updated = payload.category;
+        const oldName = payload.previousName;
+
+        setUserCategories((prev) =>
+          prev.map((c) => (c.id === updated.id ? updated : c)),
+        );
+
+        if (oldName && oldName !== updated.name) {
+          setChannels((prev) =>
+            prev.map((ch) => {
+              const nextTags = (ch.genre_tags ?? []).map((t) =>
+                t === oldName ? updated.name : t,
+              );
+              return {
+                ...ch,
+                genre_tags: nextTags,
+                assigned_categories: nextTags,
+                genre_tag: nextTags[0] ?? UNASSIGNED_CATEGORY_LABEL,
+              };
+            }),
+          );
+          setAllVideos((prev) =>
+            prev.map((v) =>
+              v.detected_genre === oldName
+                ? { ...v, detected_genre: updated.name }
+                : v,
+            ),
+          );
+          setGenreFilter((prev) => (prev === oldName ? updated.name : prev));
+        }
+
+        toast.success(`Đã cập nhật thể loại "${updated.name}".`);
+        return true;
+      } catch {
+        toast.error('Lỗi kết nối khi cập nhật thể loại.');
+        return false;
+      }
+    },
+    [],
+  );
+
+  const handleDeleteCategory = useCallback(async (id: string): Promise<boolean> => {
+    try {
+      const res = await fetch(`/api/categories?id=${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
+      const payload = (await res.json().catch(() => ({}))) as {
+        deletedName?: string;
+        error?: string;
+      };
+      if (!res.ok) {
+        toast.error(payload.error || 'Không thể xóa thể loại.');
+        return false;
+      }
+      const deletedName = payload.deletedName;
+      setUserCategories((prev) => prev.filter((c) => c.id !== id));
+
+      if (deletedName) {
+        setChannels((prev) =>
+          prev.map((ch) => {
+            const nextTags = (ch.genre_tags ?? []).filter(
+              (t) => t !== deletedName,
+            );
+            return {
+              ...ch,
+              genre_tags: nextTags,
+              assigned_categories: nextTags,
+              genre_tag: nextTags[0] ?? UNASSIGNED_CATEGORY_LABEL,
+            };
+          }),
+        );
+        setGenreFilter((prev) => (prev === deletedName ? 'all' : prev));
+      }
+
+      toast.success(
+        deletedName
+          ? `Đã xóa thể loại "${deletedName}".`
+          : 'Đã xóa thể loại.',
+      );
+      return true;
+    } catch {
+      toast.error('Lỗi kết nối khi xóa thể loại.');
+      return false;
+    }
+  }, []);
 
   const handleReclassifyChannel = async (channelId: string) => {
     const current = channels.find((c) => c.channel_id === channelId);
@@ -2380,8 +2593,13 @@ export function UnifiedCinemaWorkspace({
         const data = (await res.json().catch(() => ({}))) as {
           videos?: CinemaVideoItem[];
           channels?: ChannelWithSelection[];
+          categories?: UserCategoryItem[];
         };
         if (cancelled) return;
+
+        if (Array.isArray(data.categories) && data.categories.length > 0) {
+          setUserCategories(data.categories);
+        }
 
         if (Array.isArray(data.videos) && data.videos.length > 0) {
           setAllVideos((prev) => {
@@ -2613,6 +2831,7 @@ export function UnifiedCinemaWorkspace({
         onChangeViewMode={handleChangeViewMode}
         genreFilter={genreFilter}
         onChangeGenreFilter={setGenreFilter}
+        availableCategories={activeChannelCategories}
         isVaultOpen={isVaultOpen}
         onOpenVault={() => setIsVaultOpen(true)}
         selectedChannelCount={selectedChannelIds.size}
@@ -2690,6 +2909,7 @@ export function UnifiedCinemaWorkspace({
               onToggleTrailers={setShowTrailers}
               genreFilter={genreFilter}
               onChangeGenreFilter={setGenreFilter}
+              availableCategories={activeChannelCategories}
               cinemaFormatFilter={cinemaFormatFilter}
               onChangeCinemaFormatFilter={setCinemaFormatFilter}
               theatricalCategory={theatricalCategory}
@@ -2758,6 +2978,7 @@ export function UnifiedCinemaWorkspace({
             activeSeriesKey={activeSeriesKey}
             totalEpisodesCount={totalSeriesEpisodesCount}
             seriesStatuses={seriesStatuses}
+            categoryColorMap={categoryColorMap}
             sortBy={sortBy}
             shuffleSeed={shuffleSeed}
             queuedVideoIds={queuedVideoIds}
@@ -2774,6 +2995,8 @@ export function UnifiedCinemaWorkspace({
             videos={displayFeedVideos}
             activeVideoId={activeVideo?.video_id ?? null}
             viewMode={viewMode}
+            categoryNames={categoryNames}
+            categoryColorMap={categoryColorMap}
             isLoadingExplore={isLoadingExplore}
             hasMoreExplore={hasMoreExplore}
             isLoadingMoreExplore={isLoadingMoreExplore}
@@ -2796,7 +3019,7 @@ export function UnifiedCinemaWorkspace({
                   : viewMode === 'watch_later'
                     ? `Danh sách Xem sau (${watchLaterList.length})`
                     : activeVideo
-                      ? `Đề xuất cùng thể loại [${activeVideo.detected_genre ?? 'HH2D'}] & Tập tiếp theo`
+                      ? `Đề xuất cùng thể loại [${activeVideo.detected_genre ?? UNASSIGNED_CATEGORY_LABEL}] & Tập tiếp theo`
                       : undefined
             }
             sectionSubtitle={
@@ -2825,6 +3048,7 @@ export function UnifiedCinemaWorkspace({
         open={isVaultOpen}
         onClose={() => setIsVaultOpen(false)}
         channels={channels}
+        userCategories={userCategories}
         lastSyncedAt={lastSyncedAt}
         isSyncing={isSyncing}
         isReclassifyingAll={isReclassifyingAll}
@@ -2838,7 +3062,9 @@ export function UnifiedCinemaWorkspace({
         onReclassifyAll={handleReclassifyAll}
         onToggleChannel={handleToggleChannel}
         onToggleChannelGenreTag={handleToggleChannelGenreTag}
-        onChangeChannelDefaultCategory={handleChangeChannelDefaultCategory}
+        onCreateCategory={handleCreateCategory}
+        onUpdateCategory={handleUpdateCategory}
+        onDeleteCategory={handleDeleteCategory}
         onReclassifyChannel={handleReclassifyChannel}
         onLoadMoreChannelVideos={handleLoadMoreChannelVideos}
         onQuickAddChannel={handleSubscribeChannel}
