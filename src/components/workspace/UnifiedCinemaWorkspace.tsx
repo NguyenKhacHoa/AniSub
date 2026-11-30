@@ -19,7 +19,6 @@ import {
   type SeriesGroup,
 } from '@/lib/series-parser';
 import {
-  DEFAULT_USER_CATEGORIES,
   UNASSIGNED_CATEGORY_LABEL,
   computeShuffleScore,
   computeViewsPerHour,
@@ -164,17 +163,8 @@ export function UnifiedCinemaWorkspace({
   const [user, setUser] = useState<InitialWorkspaceUser | null>(initialUser);
   const [channels, setChannels] =
     useState<ChannelWithSelection[]>(initialChannels);
-  const [userCategories, setUserCategories] = useState<UserCategoryItem[]>(
-    () =>
-      initialCategories.length > 0
-        ? initialCategories
-        : DEFAULT_USER_CATEGORIES.map((c, idx) => ({
-            id: `default-${idx}`,
-            name: c.name,
-            color: c.color,
-            sort_order: idx,
-          })),
-  );
+  const [userCategories, setUserCategories] =
+    useState<UserCategoryItem[]>(initialCategories);
 
   // Bản đồ màu thể loại (`name -> color`) cho badge trên toàn giao diện
   const categoryColorMap = useMemo(() => {
@@ -185,56 +175,12 @@ export function UnifiedCinemaWorkspace({
     return map;
   }, [userCategories]);
 
-  // Thanh lọc thể loại trên CommandHub & FloatingRail chỉ hiển thị các thể loại
-  // thực sự đang được dùng bởi các kênh đang kích hoạt (hoặc toàn bộ bộ nhãn nếu chưa bật kênh nào)
-  const activeChannelCategories = useMemo<UserCategoryItem[]>(() => {
-    const selected = channels.filter((c) => c.is_selected);
-    if (selected.length === 0) return userCategories;
-
-    const usedLower = new Set<string>();
-    let hasUnassigned = false;
-    for (const ch of selected) {
-      const tags = ch.assigned_categories ?? ch.genre_tags ?? [];
-      if (tags.length === 0) {
-        hasUnassigned = true;
-      } else {
-        for (const t of tags) {
-          usedLower.add(t.toLowerCase());
-        }
-      }
-    }
-
-    const filtered = userCategories.filter((cat) =>
-      usedLower.has(cat.name.toLowerCase()),
-    );
-    const knownLower = new Set(filtered.map((c) => c.name.toLowerCase()));
-
-    // Giữ lại các nhãn tùy chỉnh đang có trên kênh nhưng chưa có trong userCategories
-    for (const ch of selected) {
-      for (const t of ch.assigned_categories ?? ch.genre_tags ?? []) {
-        if (!knownLower.has(t.toLowerCase())) {
-          knownLower.add(t.toLowerCase());
-          filtered.push({
-            id: `channel-tag-${t}`,
-            name: t,
-            color: 'violet',
-            sort_order: filtered.length,
-          });
-        }
-      }
-    }
-
-    if (hasUnassigned && !knownLower.has(UNASSIGNED_CATEGORY_LABEL.toLowerCase())) {
-      filtered.push({
-        id: 'unassigned-chung',
-        name: UNASSIGNED_CATEGORY_LABEL,
-        color: 'slate',
-        sort_order: 999,
-      });
-    }
-
-    return filtered.length > 0 ? filtered : userCategories;
-  }, [channels, userCategories]);
+  // Thanh lọc thể loại trên CommandHub & cột trái FloatingRail
+  // CHỈ hiển thị đúng các thể loại có trong `user_categories` của chính user đang đăng nhập.
+  const activeChannelCategories = useMemo<UserCategoryItem[]>(
+    () => userCategories,
+    [userCategories],
+  );
 
   const categoryNames = useMemo(
     () => userCategories.map((c) => c.name),
@@ -530,23 +476,24 @@ export function UnifiedCinemaWorkspace({
           return false;
         }
       } else {
-        if (
-          selectedChannelIds.size > 0 &&
-          !selectedChannelIds.has(v.channel_id)
-        ) {
-          return false;
-        }
         if (viewMode === 'watch_later') {
           if (!watchLaterSet.has(v.video_id)) return false;
-        } else if (viewMode === 'continue') {
-          if (!(v.progress_seconds > 0 && !v.is_completed)) return false;
         } else {
-          if (!showTrailers && v.video_type === 'trailer') return false;
-          if (videoType === 'episode' && v.video_type !== 'episode') {
+          // Cô lập tuyệt đối tab Đã đăng ký & Đang cày dở theo danh sách kênh của chính user:
+          // nếu user chưa bật kênh nào (selectedChannelIds.size === 0) -> trả về rỗng [], tuyệt đối KHÔNG trộn Phim Chiếu Rạp toàn cục.
+          if (!selectedChannelIds.has(v.channel_id)) {
             return false;
           }
-          if (videoType === 'full_movie' && v.video_type !== 'full_movie') {
-            return false;
+          if (viewMode === 'continue') {
+            if (!(v.progress_seconds > 0 && !v.is_completed)) return false;
+          } else {
+            if (!showTrailers && v.video_type === 'trailer') return false;
+            if (videoType === 'episode' && v.video_type !== 'episode') {
+              return false;
+            }
+            if (videoType === 'full_movie' && v.video_type !== 'full_movie') {
+              return false;
+            }
           }
         }
         if (genreFilter !== 'all' && v.detected_genre !== genreFilter) {
@@ -661,7 +608,7 @@ export function UnifiedCinemaWorkspace({
       (v) =>
         !v.is_unavailable &&
         !unavailableSet.has(v.video_id) &&
-        (selectedChannelIds.size === 0 || selectedChannelIds.has(v.channel_id)),
+        selectedChannelIds.has(v.channel_id),
     );
     return groupVideosIntoSeries(channelVideos);
   }, [allVideos, selectedChannelIds, unavailableSet]);
@@ -701,7 +648,7 @@ export function UnifiedCinemaWorkspace({
     return allVideos
       .filter((v) => {
         if (v.is_short) return false;
-        if (selectedChannelIds.size > 0 && !selectedChannelIds.has(v.channel_id)) {
+        if (!selectedChannelIds.has(v.channel_id)) {
           return false;
         }
         if (v.is_completed) return false;
@@ -799,8 +746,7 @@ export function UnifiedCinemaWorkspace({
           !v.is_short &&
           (viewMode === 'theatrical'
             ? isTheatricalMovieVideo(v)
-            : selectedChannelIds.size === 0 ||
-              selectedChannelIds.has(v.channel_id)),
+            : selectedChannelIds.has(v.channel_id)),
       );
       setRecommendedOrderIds(buildRecommendationIds(pool, video));
 
@@ -828,10 +774,7 @@ export function UnifiedCinemaWorkspace({
   const upcomingPremiereVideos = useMemo(() => {
     return allVideos
       .filter(
-        (v) =>
-          v.is_upcoming === true &&
-          (selectedChannelIds.size === 0 ||
-            selectedChannelIds.has(v.channel_id)),
+        (v) => v.is_upcoming === true && selectedChannelIds.has(v.channel_id),
       )
       .sort((a, b) => {
         const aMs = a.scheduled_start_at
@@ -854,10 +797,7 @@ export function UnifiedCinemaWorkspace({
       setActiveVideoId(targetVideo.video_id);
 
       const pool = allVideos.filter(
-        (v) =>
-          !v.is_short &&
-          (selectedChannelIds.size === 0 ||
-            selectedChannelIds.has(v.channel_id)),
+        (v) => !v.is_short && selectedChannelIds.has(v.channel_id),
       );
       setRecommendedOrderIds(buildRecommendationIds(pool, targetVideo));
 

@@ -26,6 +26,7 @@ import { Switch } from '@/components/ui/switch';
 import {
   CATEGORY_COLOR_KEYS,
   CATEGORY_COLOR_PRESETS,
+  SUGGESTED_NEW_USER_CATEGORIES,
   getCategoryBadgeStyle,
   type CategoryColorKey,
   type ChannelWithSelection,
@@ -387,26 +388,33 @@ export function ChannelVaultDrawer({
             </div>
           </div>
 
-          {/* Panel Quản lý thể loại tùy chỉnh (`user_categories`) */}
-          {isCategoryManagerOpen && (
+          {/* Panel Quản lý thể loại tùy chỉnh (`user_categories`) — tự động mở gọn cho user mới chưa có thể loại nào */}
+          {(isCategoryManagerOpen ||
+            (userCategories.length === 0 && Boolean(onCreateCategory))) && (
             <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5">
               <div className="mb-2.5 flex items-center justify-between gap-2">
                 <div>
                   <h3 className="text-xs font-semibold text-[var(--text-primary)]">
-                    Quản lý bộ thể loại riêng của bạn
+                    {userCategories.length === 0
+                      ? 'Tạo bộ thể loại riêng cho rạp phim của bạn'
+                      : 'Quản lý bộ thể loại riêng của bạn'}
                   </h3>
                   <p className="text-[11px] text-[var(--text-secondary)]">
-                    Tạo, đổi tên hoặc xóa nhãn tùy ý (Anime, Gaming, Review Phim, Âm nhạc...). Thanh lọc ngoài rạp phim sẽ tự cập nhật theo các nhãn này.
+                    {userCategories.length === 0
+                      ? 'Bạn chưa có thể loại nào. Hãy tự gõ tên thể loại muốn phân loại hoặc bấm nhanh vào các gợi ý bên dưới.'
+                      : 'Tạo, đổi tên hoặc xóa nhãn tùy ý (Anime, Gaming, Review Phim, Âm nhạc...). Thanh lọc ngoài rạp phim sẽ tự cập nhật theo các nhãn này.'}
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setIsCategoryManagerOpen(false)}
-                  aria-label="Đóng quản lý thể loại"
-                  className="rounded-lg p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] cursor-pointer"
-                >
-                  <X className="size-3.5" />
-                </button>
+                {userCategories.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setIsCategoryManagerOpen(false)}
+                    aria-label="Đóng quản lý thể loại"
+                    className="rounded-lg p-1 text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    <X className="size-3.5" />
+                  </button>
+                )}
               </div>
 
               {/* Form thêm thể loại mới */}
@@ -434,7 +442,7 @@ export function ChannelVaultDrawer({
                   <Input
                     value={newCategoryName}
                     onChange={(e) => setNewCategoryName(e.target.value)}
-                    placeholder="Tên thể loại mới (vd: Anime, Gaming, Review...)"
+                    placeholder="Tên thể loại mới (vd: Anime, Gaming, Vlog, Âm nhạc...)"
                     maxLength={40}
                     disabled={isMutatingCategory}
                     className="h-8 min-w-[200px] flex-1 rounded-lg border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-primary)]"
@@ -481,7 +489,42 @@ export function ChannelVaultDrawer({
                 </form>
               )}
 
+              {/* Gợi ý nhanh 1 chạm khi user mới chưa có thể loại nào */}
+              {userCategories.length === 0 && onCreateCategory && (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                    Gợi ý chọn nhanh:
+                  </span>
+                  {SUGGESTED_NEW_USER_CATEGORIES.map((sug) => {
+                    const preset = CATEGORY_COLOR_PRESETS[sug.color];
+                    return (
+                      <button
+                        key={sug.name}
+                        type="button"
+                        disabled={isMutatingCategory}
+                        onClick={async () => {
+                          if (isMutatingCategory) return;
+                          setIsMutatingCategory(true);
+                          try {
+                            await onCreateCategory(sug.name, sug.color);
+                          } finally {
+                            setIsMutatingCategory(false);
+                          }
+                        }}
+                        className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-dashed border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] transition-colors hover:border-[var(--accent-primary)]/60 hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] cursor-pointer disabled:opacity-60"
+                      >
+                        <span
+                          className={`size-2 shrink-0 rounded-full ${preset.dotClass}`}
+                        />
+                        <span>+ {sug.name}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
               {/* Danh sách thể loại hiện có */}
+              {userCategories.length > 0 && (
               <div className="flex flex-wrap items-center gap-2">
                 {userCategories.map((cat) => {
                   const style = getCategoryBadgeStyle(cat.name, cat.color);
@@ -613,6 +656,7 @@ export function ChannelVaultDrawer({
                   );
                 })}
               </div>
+              )}
             </div>
           )}
 

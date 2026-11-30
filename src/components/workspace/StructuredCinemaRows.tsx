@@ -23,7 +23,6 @@ import { Button } from '@/components/ui/button';
 import { VideoThumbnail } from '@/components/workspace/VideoThumbnail';
 import {
   CINEMA_FORMAT_STYLES,
-  PRIMARY_GENRE_OPTIONS,
   UNASSIGNED_CATEGORY_LABEL,
   formatDuration,
   formatRelativeTimeVi,
@@ -140,19 +139,20 @@ const MovieCard = React.memo(function MovieCard({
     video.progress_seconds,
     video.duration_seconds,
   );
-  const cyclePool =
-    categoryNames && categoryNames.length > 0
-      ? categoryNames
-      : PRIMARY_GENRE_OPTIONS;
-  const currentPrimaryGenre: PrimaryGenreTag =
-    video.detected_genre && video.detected_genre.trim().length > 0
-      ? video.detected_genre
-      : UNASSIGNED_CATEGORY_LABEL;
+  const cyclePool = categoryNames ?? [];
+  const rawGenre = video.detected_genre?.trim() ?? '';
+  const hasAssignedGenre =
+    rawGenre.length > 0 && rawGenre !== UNASSIGNED_CATEGORY_LABEL;
+  const currentPrimaryGenre: PrimaryGenreTag = hasAssignedGenre
+    ? rawGenre
+    : UNASSIGNED_CATEGORY_LABEL;
   const currentIdx = cyclePool.findIndex(
     (c) => c.toLowerCase() === currentPrimaryGenre.toLowerCase(),
   );
-  const nextGenre: PrimaryGenreTag =
-    cyclePool[(currentIdx + 1) % cyclePool.length] ?? cyclePool[0] ?? 'HH2D';
+  const nextGenre: PrimaryGenreTag | null =
+    cyclePool.length > 0
+      ? (cyclePool[(currentIdx + 1) % cyclePool.length] ?? cyclePool[0] ?? null)
+      : null;
   const genreStyle = getCategoryBadgeStyle(currentPrimaryGenre, categoryColor);
 
   return (
@@ -315,7 +315,7 @@ const MovieCard = React.memo(function MovieCard({
                     </span>
                   ))}
               </>
-            ) : (
+            ) : nextGenre ? (
               <button
                 type="button"
                 onClick={(e) => {
@@ -339,6 +339,17 @@ const MovieCard = React.memo(function MovieCard({
                     : ''}
                 </span>
               </button>
+            ) : (
+              <span
+                className={`inline-flex items-center gap-1 rounded border px-1.5 py-0.5 text-[11px] font-medium ${genreStyle.badgeClass}`}
+              >
+                <span>
+                  {genreStyle.label}
+                  {video.episode_number !== null
+                    ? ` • Tập ${video.episode_number}`
+                    : ''}
+                </span>
+              </span>
             )}
           </div>
           <h3 className="mt-2 line-clamp-2 text-sm font-semibold text-[var(--text-primary)]">
@@ -647,11 +658,12 @@ export function StructuredCinemaRows({
           <FolderKanban className="size-6" />
         </div>
         <h2 className="mt-4 text-lg font-semibold text-[var(--text-primary)]">
-          Chưa chọn kênh theo dõi trong Kho Kênh
+          Rạp phim cá nhân của bạn đang sẵn sàng
         </h2>
         <p className="mt-1.5 max-w-md text-sm text-[var(--text-secondary)] text-pretty">
-          Mở ngăn kéo Kho Kênh Đăng Ký để đồng bộ danh sách kênh từ YouTube và
-          bật theo dõi các kênh Phim AI hoặc HH2D yêu thích.
+          Bạn chưa theo dõi kênh nào. Hãy mở <strong>Kho Kênh Đăng Ký</strong> để
+          đồng bộ kênh YouTube yêu thích và tự tạo bộ thể loại riêng của bạn
+          (Anime, Gaming, Vlog, Âm nhạc...).
         </p>
         <Button
           type="button"

@@ -3,7 +3,6 @@ import { createAdminClient } from '@/lib/supabase/server';
 import { verifyWhitelistedUser } from '@/lib/auth/whitelist';
 import {
   CATEGORY_COLOR_KEYS,
-  DEFAULT_USER_CATEGORIES,
   type CategoryColorKey,
   type UserCategoryItem,
 } from '@/types/workspace';
@@ -24,7 +23,7 @@ function isTablePermissionOrMissingError(msg?: string | null): boolean {
 
 /**
  * GET /api/categories — Lấy danh sách thể loại tùy chỉnh của chính user đăng nhập.
- * Nếu user mới chưa có dòng nào trong `user_categories`, tự động khởi tạo bộ nhãn gợi ý mặc định.
+ * User mới bắt đầu sạch sẽ (mảng rỗng `[]`), không tự nhồi thể loại mặc định.
  */
 export async function GET() {
   const auth = await verifyWhitelistedUser();
@@ -43,12 +42,7 @@ export async function GET() {
   if (res.error) {
     if (isTablePermissionOrMissingError(res.error.message)) {
       return NextResponse.json({
-        categories: DEFAULT_USER_CATEGORIES.map((c, idx) => ({
-          id: `default-${idx}`,
-          name: c.name,
-          color: c.color,
-          sort_order: idx,
-        })),
+        categories: [],
         localFallback: true,
         warning:
           'Bảng user_categories cần chạy SQL cấp quyền GRANT trên Supabase SQL Editor.',
@@ -60,37 +54,8 @@ export async function GET() {
     );
   }
 
-  const rows = (res.data ?? []) as UserCategoryItem[];
-  if (rows.length > 0) {
-    return NextResponse.json({ categories: rows });
-  }
-
-  // Khởi tạo bộ nhãn gợi ý cho user mới đăng nhập lần đầu
-  const seedPayload = DEFAULT_USER_CATEGORIES.map((c, idx) => ({
-    user_id: auth.userId!,
-    name: c.name,
-    color: c.color,
-    sort_order: idx,
-  }));
-
-  const insertRes = await admin
-    .from('user_categories')
-    .insert(seedPayload)
-    .select('id, name, color, sort_order');
-
-  if (insertRes.error) {
-    return NextResponse.json({
-      categories: DEFAULT_USER_CATEGORIES.map((c, idx) => ({
-        id: `default-${idx}`,
-        name: c.name,
-        color: c.color,
-        sort_order: idx,
-      })),
-    });
-  }
-
   return NextResponse.json({
-    categories: (insertRes.data ?? []) as UserCategoryItem[],
+    categories: (res.data ?? []) as UserCategoryItem[],
   });
 }
 

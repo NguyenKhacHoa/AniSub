@@ -51,8 +51,9 @@ AniSub là rạp chiếu phim riêng tư dành cho chủ sở hữu và nhóm b�
 ## 3. Thiết lập Kho Kênh, Quản Lý Thể Loại Tùy Chỉnh (Multi-User) & Phân Loại Gemini AI
 
 1. Bấm biểu tượng **Kho Kênh** trên thanh điều hướng bên trái (hoặc thanh dưới cùng trên điện thoại).
-2. **Tạo & quản lý bộ thể loại riêng (`+ Quản lý thể loại`):**
-   - Mỗi tài khoản Whitelist có kho kênh (`user_channels`) và bộ thể loại (`user_categories`) hoàn toàn độc lập — không còn bị khóa cứng ở `Phim AI` / `HH2D`. User mới đăng nhập lần đầu được khởi tạo sẵn 5 nhãn gợi ý (`Phim AI`, `HH2D`, `Anime`, `Giải trí`, `Kiến thức`) và có thể tự thêm/sửa/đổi màu/xóa bất kỳ nhãn nào (Gaming, Review Phim, Âm nhạc, Học tập...).
+2. **Tạo & quản lý bộ thể loại riêng (`+ Quản lý thể loại`) & Cô lập dữ liệu Multi-User:**
+   - Mỗi tài khoản Whitelist có kho kênh (`user_channels`) và bộ thể loại (`user_categories`) hoàn toàn độc lập: tab **`Đã đăng ký`** chỉ hiển thị video thuộc các kênh do chính user đó bật theo dõi (tuyệt đối không trộn kho Phim Chiếu Rạp toàn cục khi Kho Kênh = 0), và nhãn hiển thị được ánh xạ trực tiếp từ `assigned_categories` của user đó (không fallback về `HH2D` hay `Phim AI` từ bảng `videos` dùng chung).
+   - User mới đăng nhập lần đầu bắt đầu sạch sẽ (0 thể loại, không bị tự nhồi `Phim AI`/`HH2D`): ngay trong Kho Kênh có khung gọn để tự gõ tạo thể loại mới hoặc bấm chọn nhanh chip gợi ý (`Anime`, `Gaming`, `Vlog`, `Âm nhạc`, `Review Phim`, `Học tập`).
 3. **Thêm nhanh Kênh Anime Bản Quyền Miễn Phí (Nhiều Movie Chiếu Rạp):**
    - Ngay đầu cột trái có mục gợi ý 3 kênh Anime bản quyền chính hãng tại Việt Nam: **Muse Việt Nam** (`@MuseVietNam`), **Ani-One Vietnam** (`@AniOneVietnam`) và **POPS Anime** (`@POPSAnime`), cùng ô nhập `@handle` / URL kênh bất kỳ.
    - Bấm **"Thêm nhanh"** 1 chạm để tự động phân giải kênh thật và đồng bộ toàn bộ video từ YouTube API vào AniSub.

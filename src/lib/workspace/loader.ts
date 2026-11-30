@@ -1,6 +1,5 @@
 import { createAdminClient } from '@/lib/supabase/server';
 import {
-  DEFAULT_USER_CATEGORIES,
   UNASSIGNED_CATEGORY_LABEL,
   computeChannelHotnessBaselines,
   computeVideoHotness,
@@ -328,48 +327,64 @@ export async function loadWorkspaceDataForUser(
   ]);
   const lastSyncedAt = profileRes.data?.last_synced_at ?? null;
 
-  // Tải hoặc khởi tạo bộ thể loại riêng của user (`user_categories`)
+  // Tải bộ thể loại riêng của user (`user_categories`).
+  // QUY TẮC CÔ LẬP MULTI-USER:
+  // - User mới chưa có dữ liệu (`user_categories` rỗng & `user_channels` rỗng) -> giữ mảng rỗng `[]`,
+  //   KHÔNG tự nhồi `Phim AI` hay `HH2D` để user tự quyết định bộ thể loại của riêng mình.
+  // - User cũ đã có `user_channels` nhưng chưa có dòng trong `user_categories` -> chỉ suy diễn đúng
+  //   các nhãn đang được gắn trên các kênh của chính user đó để giữ nguyên 100% dữ liệu cũ.
   let userCategories: UserCategoryItem[] = [];
   if (!categoriesRes.error) {
     const existingCats = (categoriesRes.data ?? []) as UserCategoryItem[];
     if (existingCats.length > 0) {
       userCategories = existingCats;
-    } else {
-      // User mới đăng nhập lần đầu -> tự động khởi tạo bộ thể loại gợi ý mặc định
-      const seedRows = DEFAULT_USER_CATEGORIES.map((c, idx) => ({
-        user_id: userId,
-        name: c.name,
-        color: c.color,
-        sort_order: idx,
-      }));
-      const seedRes = await admin
-        .from('user_categories')
-        .insert(seedRows)
-        .select('id, name, color, sort_order');
-      if (!seedRes.error && Array.isArray(seedRes.data) && seedRes.data.length > 0) {
-        userCategories = (seedRes.data as UserCategoryItem[]).sort(
-          (a, b) => a.sort_order - b.sort_order,
+    } else if (userChannels.length > 0) {
+      const legacyTagSet = new Map<string, string>();
+      for (const uc of userChannels) {
+        const ucTags = normalizeDynamicTags(
+          uc.assigned_categories,
+          uc.genre_tags,
+          uc.genre_tag,
         );
-      } else {
-        userCategories = DEFAULT_USER_CATEGORIES.map((c, idx) => ({
-          id: `default-${idx}`,
-          name: c.name,
-          color: c.color,
+        for (const t of ucTags) {
+          if (!legacyTagSet.has(t.toLowerCase())) {
+            legacyTagSet.set(t.toLowerCase(), t);
+          }
+        }
+      }
+      if (legacyTagSet.size > 0) {
+        const seedRows = Array.from(legacyTagSet.values()).map((name, idx) => ({
+          user_id: userId,
+          name,
+          color:
+            name === 'Phim AI'
+              ? 'violet'
+              : name === 'HH2D'
+                ? 'sky'
+                : 'emerald',
           sort_order: idx,
         }));
+        const seedRes = await admin
+          .from('user_categories')
+          .insert(seedRows)
+          .select('id, name, color, sort_order');
+        if (!seedRes.error && Array.isArray(seedRes.data)) {
+          userCategories = (seedRes.data as UserCategoryItem[]).sort(
+            (a, b) => a.sort_order - b.sort_order,
+          );
+        } else {
+          userCategories = seedRows.map((r, idx) => ({
+            id: `derived-${idx}`,
+            name: r.name,
+            color: r.color,
+            sort_order: idx,
+          }));
+        }
       }
     }
-  } else {
-    // Fallback an toàn nếu bảng `user_categories` chưa được cấp GRANT hoặc chưa chạy migration
+  } else if (userChannels.length > 0) {
+    // Fallback an toàn nếu bảng `user_categories` chưa được cấp GRANT: chỉ suy diễn từ chính kênh của user
     const fallbackMap = new Map<string, UserCategoryItem>();
-    DEFAULT_USER_CATEGORIES.forEach((c, idx) => {
-      fallbackMap.set(c.name.toLowerCase(), {
-        id: `default-${idx}`,
-        name: c.name,
-        color: c.color,
-        sort_order: idx,
-      });
-    });
     for (const uc of userChannels) {
       const ucTags = normalizeDynamicTags(
         uc.assigned_categories,
@@ -381,7 +396,8 @@ export async function loadWorkspaceDataForUser(
           fallbackMap.set(t.toLowerCase(), {
             id: `derived-${fallbackMap.size}`,
             name: t,
-            color: 'violet',
+            color:
+              t === 'Phim AI' ? 'violet' : t === 'HH2D' ? 'sky' : 'emerald',
             sort_order: fallbackMap.size,
           });
         }
@@ -594,16 +610,17 @@ export async function loadWorkspaceDataForUser(
       // Tính nhãn hiển thị theo quy tắc Multi-User Dynamic Categories:
       // - Kênh user gán 1 nhãn -> hiển thị đúng nhãn đó (không cần AI).
       // - Kênh user gán >= 2 nhãn -> giữ nhãn AI nếu nằm trong danh sách nhãn của kênh, ngược lại lấy nhãn đầu.
-      // - Kênh user chưa gán nhãn nào -> hiển thị "Chung".
+      // - Kênh user chưa gán nhãn nào -> để rỗng (UI hiển thị "Chưa phân loại", tuyệt đối KHÔNG fallback HH2D/Phim AI).
+      // - Video thuộc kho Phim Chiếu Rạp toàn cục (không nằm trong user_channels của user) -> để rỗng.
       const rawVideoGenre =
         String(v.detected_genre ?? '').trim() === '2D'
           ? 'HH2D'
           : String(v.detected_genre ?? '').trim();
       const userChannelTags = assignedTagsByChannel.get(v.channel_id);
-      let resolvedGenre: string;
+      let resolvedGenre = '';
       if (userChannelTags !== undefined) {
         if (userChannelTags.length === 0) {
-          resolvedGenre = UNASSIGNED_CATEGORY_LABEL;
+          resolvedGenre = '';
         } else if (userChannelTags.length === 1) {
           resolvedGenre = userChannelTags[0];
         } else if (
@@ -619,8 +636,6 @@ export async function loadWorkspaceDataForUser(
         } else {
           resolvedGenre = userChannelTags[0];
         }
-      } else {
-        resolvedGenre = rawVideoGenre || UNASSIGNED_CATEGORY_LABEL;
       }
 
       return {

@@ -376,7 +376,19 @@ export function matchesTheatricalSafeCategory(
 
 export const PRIMARY_GENRE_OPTIONS: PrimaryGenreTag[] = ['Phim AI', 'HH2D'];
 export const GENRE_OPTIONS: GenreTag[] = ['Phim AI', 'HH2D'];
-export const UNASSIGNED_CATEGORY_LABEL = 'Chung';
+export const UNASSIGNED_CATEGORY_LABEL = 'Chưa phân loại';
+
+export const SUGGESTED_NEW_USER_CATEGORIES: Array<{
+  name: string;
+  color: CategoryColorKey;
+}> = [
+  { name: 'Anime', color: 'rose' },
+  { name: 'Gaming', color: 'indigo' },
+  { name: 'Vlog', color: 'amber' },
+  { name: 'Âm nhạc', color: 'teal' },
+  { name: 'Review Phim', color: 'violet' },
+  { name: 'Học tập', color: 'emerald' },
+];
 
 export const CATEGORY_COLOR_KEYS = [
   'violet',

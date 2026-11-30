@@ -100,7 +100,7 @@ CREATE TABLE public.user_channels (
   UNIQUE(user_id, channel_id)
 );
 
--- 4b. Bảng Bộ Thể Loại Tùy Chỉnh của từng User (Multi-User Dynamic Categories)
+-- 4b. Bảng Bộ Thể Loại Tùy Chỉnh của từng User (Multi-User Dynamic Categories — User mới bắt đầu sạch sẽ 0 thể loại, không tự seed Phim AI/HH2D)
 CREATE TABLE IF NOT EXISTS public.user_categories (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   user_id UUID NOT NULL REFERENCES public.profiles(id) ON DELETE CASCADE,
