@@ -253,7 +253,7 @@ export function TheaterStage({
     'following' | 'hidden' | null
   >(null);
   const [playlistSortOrder, setPlaylistSortOrder] = useState<'desc' | 'asc'>(
-    'desc',
+    'asc',
   );
   const [playbackRate, setPlaybackRate] = useState<number>(() =>
     readSavedPlaybackRate(),
@@ -342,13 +342,29 @@ export function TheaterStage({
     isFacebookVideo && video.external_url
       ? `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(video.external_url)}&show_text=false&autoplay=true`
       : null;
+  const [loadedFbUrl, setLoadedFbUrl] = useState<string | null>(null);
+  const isFbIframeLoading =
+    Boolean(facebookEmbedUrl) && loadedFbUrl !== facebookEmbedUrl;
+
+  const hasRealDuration =
+    !isFacebookVideo || (video.duration_seconds !== null && video.duration_seconds > 0);
+  const currentEpisodeBadge = useMemo(() => {
+    const directLabel = video.episode_label?.trim();
+    if (directLabel) return directLabel;
+    const matchedEp = activeSeries?.episodes.find(
+      (ep) => ep.video.video_id === video.video_id,
+    );
+    if (matchedEp?.episodeLabel) return matchedEp.episodeLabel;
+    if (video.episode_number !== null) return `Tập ${video.episode_number}`;
+    return null;
+  }, [video.episode_label, video.video_id, video.episode_number, activeSeries]);
 
   // Tự động lưu tiến độ & trạng thái đã xem cho video Facebook sau 30 giây mở phát (giống luồng watch_progress của YouTube)
   useEffect(() => {
     if (!isFacebookVideo) return;
-    const dur = video.duration_seconds || 900;
+    const dur = Math.max(1, video.duration_seconds || 1);
     const timer = window.setTimeout(() => {
-      onSaveProgress(video.video_id, Math.max(60, Math.floor(dur * 0.92)), dur);
+      onSaveProgress(video.video_id, dur, dur);
     }, 30000);
     return () => window.clearTimeout(timer);
   }, [isFacebookVideo, video.video_id, video.duration_seconds, onSaveProgress]);
@@ -737,9 +753,9 @@ export function TheaterStage({
               <span>{genreStyle.label}</span>
             </span>
           )}
-          {video.episode_number !== null && (
+          {currentEpisodeBadge && (
             <span className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-0.5 text-xs font-medium tabular-nums text-[var(--text-primary)]">
-              Tập {video.episode_number}
+              {currentEpisodeBadge}
             </span>
           )}
           <span className="text-xs text-[var(--text-secondary)]">
@@ -994,13 +1010,26 @@ export function TheaterStage({
                 }
               >
                 {facebookEmbedUrl ? (
-                  <iframe
-                    src={facebookEmbedUrl}
-                    title={video.title}
-                    className="size-full border-0"
-                    allow="autoplay; clipboard-write; encrypted-media; picture-in-picture; web-share"
-                    allowFullScreen
-                  />
+                  <>
+                    {isFbIframeLoading && (
+                      <div className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-2.5 bg-gradient-to-br from-slate-900 via-slate-950 to-black">
+                        <Loader2 className="size-7 animate-spin text-[var(--accent-primary)]" />
+                        <p className="text-xs font-medium text-white/75">
+                          Đang tải trình phát Facebook...
+                        </p>
+                      </div>
+                    )}
+                    <iframe
+                      src={facebookEmbedUrl}
+                      title={video.title}
+                      onLoad={() => setLoadedFbUrl(facebookEmbedUrl)}
+                      className={`size-full border-0 transition-opacity duration-300 ${
+                        isFbIframeLoading ? 'opacity-0' : 'opacity-100'
+                      }`}
+                      allow="autoplay; clipboard-write; encrypted-media; picture-in-picture; web-share"
+                      allowFullScreen
+                    />
+                  </>
                 ) : (
                   <div ref={containerRef} className="size-full" />
                 )}
@@ -1018,50 +1047,63 @@ export function TheaterStage({
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
               {isFacebookVideo ? (
-                <div className="flex flex-wrap items-center gap-2">
-                  <span className="inline-flex h-7 items-center rounded-lg border border-blue-500/35 bg-blue-500/15 px-2.5 text-xs font-semibold text-blue-500 dark:text-blue-300">
-                    Nguồn Facebook
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const dur = video.duration_seconds || 900;
-                      onSaveProgress(video.video_id, dur, dur);
-                      toast.success('Đã đánh dấu tập này là đã xem!');
-                    }}
-                    className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition-colors cursor-pointer ${
-                      isCompletedLive
-                        ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-500'
-                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
-                    }`}
-                  >
-                    <Check className="size-3.5" />
-                    <span>{isCompletedLive ? 'Đã xem' : 'Đánh dấu đã xem'}</span>
-                  </button>
+                <div className="flex w-full flex-col gap-2">
+                  {/* Thanh lối thoát nhanh khi Facebook chặn nhúng video bản quyền/Reel */}
                   {video.external_url && (
-                    <a
-                      href={video.external_url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]"
-                    >
-                      <span>Mở gốc trên FB</span>
-                      <ArrowUpRight className="size-3.5" />
-                    </a>
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-blue-500/30 bg-blue-500/10 px-2.5 py-1.5">
+                      <span className="text-xs text-[var(--text-secondary)]">
+                        Nếu Facebook chặn nhúng video bản quyền/Reel, bấm mở trực tiếp:
+                      </span>
+                      <a
+                        href={video.external_url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={() => {
+                          const dur = Math.max(1, video.duration_seconds || 1);
+                          onSaveProgress(video.video_id, dur, dur);
+                          toast.success('Đã mở video gốc & đánh dấu tập này là đã xem!');
+                        }}
+                        className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-blue-500"
+                      >
+                        <ArrowUpRight className="size-3.5" />
+                        <span>Mở video gốc trên Facebook</span>
+                      </a>
+                    </div>
                   )}
-                  {onOpenFacebookImport && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex h-7 items-center rounded-lg border border-blue-500/35 bg-blue-500/15 px-2.5 text-xs font-semibold text-blue-500 dark:text-blue-300">
+                      Nguồn FB
+                    </span>
                     <button
                       type="button"
-                      onClick={() =>
-                        onOpenFacebookImport(
-                          activeSeries?.seriesTitle || video.series_name || '',
-                        )
-                      }
-                      className="inline-flex h-7 items-center gap-1 rounded-lg border border-blue-500/40 bg-blue-500/10 px-2.5 text-xs font-semibold text-blue-500 dark:text-blue-300 hover:bg-blue-500/20 cursor-pointer"
+                      onClick={() => {
+                        const dur = Math.max(1, video.duration_seconds || 1);
+                        onSaveProgress(video.video_id, dur, dur);
+                        toast.success('Đã đánh dấu tập này là đã xem!');
+                      }}
+                      className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition-colors cursor-pointer ${
+                        isCompletedLive
+                          ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-500'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
+                      }`}
                     >
-                      <span>+ Bù tập từ FB</span>
+                      <Check className="size-3.5" />
+                      <span>{isCompletedLive ? 'Đã xem' : 'Đánh dấu đã xem'}</span>
                     </button>
-                  )}
+                    {onOpenFacebookImport && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onOpenFacebookImport(
+                            activeSeries?.seriesTitle || video.series_name || '',
+                          )
+                        }
+                        className="inline-flex h-7 items-center gap-1 rounded-lg border border-blue-500/40 bg-blue-500/10 px-2.5 text-xs font-semibold text-blue-500 dark:text-blue-300 hover:bg-blue-500/20 cursor-pointer"
+                      >
+                        <span>+ Bù tập từ FB</span>
+                      </button>
+                    )}
+                  </div>
                 </div>
               ) : (
                 /* Cụm nút Tua nhanh bỏ Intro */
@@ -1280,8 +1322,9 @@ export function TheaterStage({
                         }`}
                       />
                       <span>
-                        {formatDuration(currentTime)} /{' '}
-                        {formatDuration(effectiveDuration)} ({progressPercent}%)
+                        {hasRealDuration
+                          ? `${formatDuration(currentTime)} / ${formatDuration(effectiveDuration)} (${progressPercent}%)`
+                          : 'Nguồn FB'}
                       </span>
                     </span>
                     {isCompletedLive && (
@@ -1553,8 +1596,9 @@ export function TheaterStage({
                           }`}
                       />
                       <span>
-                        {formatDuration(currentTime)} /{' '}
-                        {formatDuration(effectiveDuration)} ({progressPercent}%)
+                        {hasRealDuration
+                          ? `${formatDuration(currentTime)} / ${formatDuration(effectiveDuration)} (${progressPercent}%)`
+                          : 'Nguồn FB'}
                       </span>
                     </span>
                     {isCompletedLive && (
@@ -1683,9 +1727,17 @@ export function TheaterStage({
                           )}
                         </div>
 
-                        <span className="shrink-0 text-[11px] tabular-nums text-[var(--text-secondary)]">
-                          {formatDuration(ep.video.duration_seconds)}
-                        </span>
+                        {ep.video.source_platform === 'facebook' &&
+                        (!ep.video.duration_seconds ||
+                          ep.video.duration_seconds <= 0) ? (
+                          <span className="shrink-0 rounded border border-blue-500/30 bg-blue-500/10 px-1.5 py-0.5 text-[10px] font-medium text-blue-500 dark:text-blue-300">
+                            Nguồn FB
+                          </span>
+                        ) : (
+                          <span className="shrink-0 text-[11px] tabular-nums text-[var(--text-secondary)]">
+                            {formatDuration(ep.video.duration_seconds)}
+                          </span>
+                        )}
                       </button>
                     );
                   })}
@@ -1714,8 +1766,9 @@ export function TheaterStage({
                         }`}
                     />
                     <span>
-                      {formatDuration(currentTime)} /{' '}
-                      {formatDuration(effectiveDuration)} ({progressPercent}%)
+                      {hasRealDuration
+                        ? `${formatDuration(currentTime)} / ${formatDuration(effectiveDuration)} (${progressPercent}%)`
+                        : 'Nguồn FB'}
                     </span>
                   </span>
                   {isCompletedLive && (

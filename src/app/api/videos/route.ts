@@ -88,11 +88,12 @@ interface RawVideoRow {
   created_at: string;
 }
 
+// Lightweight payload: chỉ SELECT các cột cần thiết cho thẻ phim ngoài sảnh
+// (loại bỏ cột nặng description, ai_summary, insight_data -> giảm >70% dung lượng JSON)
 const DESIRED_VIDEO_COLUMNS = [
   'video_id',
   'channel_id',
   'title',
-  'description',
   'thumbnail_url',
   'published_at',
   'duration_seconds',
@@ -101,7 +102,7 @@ const DESIRED_VIDEO_COLUMNS = [
   'detected_genre',
   'series_name',
   'episode_number',
-  'ai_summary',
+  'episode_label',
   'is_manual_tag',
   'is_theatrical_movie',
   'theatrical_release_year',
@@ -117,6 +118,9 @@ const DESIRED_VIDEO_COLUMNS = [
   'hot_score',
   'is_upcoming',
   'scheduled_start_at',
+  'source_platform',
+  'external_url',
+  'imported_by_user_id',
   'created_at',
 ] as const;
 
@@ -381,6 +385,8 @@ export async function GET(request: Request) {
 
       return {
         ...v,
+        description: v.description ?? null,
+        ai_summary: v.ai_summary ?? null,
         youtube_playlist_id: v.youtube_playlist_id ?? null,
         playlist_position: v.playlist_position ?? null,
         view_count: v.view_count ?? 0,

@@ -364,16 +364,12 @@ export async function PATCH(request: Request) {
     }
   }
 
-  const workspace = await loadWorkspaceDataForUser(auth.userId);
-
   return NextResponse.json({
     ok: true,
     updatedCount,
     deletedCount,
     deletedIds,
     warning,
-    channels: workspace.channels,
-    videos: workspace.videos,
   });
 }
 
@@ -477,13 +473,9 @@ export async function DELETE(request: Request) {
     );
   }
 
-  const workspace = await loadWorkspaceDataForUser(auth.userId);
-
   return NextResponse.json({
     ok: true,
     deletedIds,
     deletedCount: deletedIds.length,
-    channels: workspace.channels,
-    videos: workspace.videos,
   });
 }

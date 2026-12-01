@@ -282,59 +282,104 @@ export async function loadWorkspaceDataForUser(
 ): Promise<LoadedWorkspaceData> {
   const admin = createAdminClient();
 
-  const profilePromise = admin
-    .from('profiles')
-    .select('last_synced_at')
-    .eq('id', userId)
-    .maybeSingle();
+  // Khởi chạy SONG SONG 100% các truy vấn độc lập theo user_id trong cùng 1 round-trip duy nhất
+  const fetchUserFacebookVideos = async (): Promise<RawVideoRow[]> => {
+    if (missingVideoColumnsCache.has('imported_by_user_id')) return [];
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const res = await admin
+        .from('videos')
+        .select(buildAvailableVideoSelect())
+        .eq('imported_by_user_id', userId)
+        .order('published_at', { ascending: false })
+        .limit(1000);
+      if (!res.error) {
+        return (res.data ?? []) as unknown as RawVideoRow[];
+      }
+      const missingCol = extractMissingColumn(res.error.message);
+      if (missingCol && !missingVideoColumnsCache.has(missingCol)) {
+        missingVideoColumnsCache.add(missingCol);
+        if (missingCol === 'imported_by_user_id') return [];
+        continue;
+      }
+      return [];
+    }
+    return [];
+  };
 
-  const categoriesPromise = admin
-    .from('user_categories')
-    .select('id, user_id, name, color, sort_order, created_at')
-    .eq('user_id', userId)
-    .order('sort_order', { ascending: true })
-    .order('created_at', { ascending: true });
+  const fetchUserChannels = async (): Promise<
+    Array<{
+      id: string;
+      channel_id: string;
+      is_selected: boolean;
+      is_subscribed?: boolean | null;
+      genre_tag: string;
+      genre_tags?: string[] | null;
+      assigned_categories?: string[] | null;
+    }>
+  > => {
+    const withAssignedRes = await admin
+      .from('user_channels')
+      .select(
+        'id, channel_id, is_selected, is_subscribed, genre_tag, genre_tags, assigned_categories',
+      )
+      .eq('user_id', userId);
 
-  let userChannels: Array<{
-    id: string;
-    channel_id: string;
-    is_selected: boolean;
-    is_subscribed?: boolean | null;
-    genre_tag: string;
-    genre_tags?: string[] | null;
-    assigned_categories?: string[] | null;
-  }> = [];
-
-  const withAssignedRes = await admin
-    .from('user_channels')
-    .select(
-      'id, channel_id, is_selected, is_subscribed, genre_tag, genre_tags, assigned_categories',
-    )
-    .eq('user_id', userId);
-
-  if (withAssignedRes.error) {
+    if (!withAssignedRes.error) {
+      return withAssignedRes.data ?? [];
+    }
     const withMultiRes = await admin
       .from('user_channels')
       .select('id, channel_id, is_selected, genre_tag, genre_tags')
       .eq('user_id', userId);
-
-    if (withMultiRes.error) {
-      const fallbackRes = await admin
-        .from('user_channels')
-        .select('id, channel_id, is_selected, genre_tag')
-        .eq('user_id', userId);
-      userChannels = fallbackRes.data ?? [];
-    } else {
-      userChannels = withMultiRes.data ?? [];
+    if (!withMultiRes.error) {
+      return withMultiRes.data ?? [];
     }
-  } else {
-    userChannels = withAssignedRes.data ?? [];
-  }
+    const fallbackRes = await admin
+      .from('user_channels')
+      .select('id, channel_id, is_selected, genre_tag')
+      .eq('user_id', userId);
+    return fallbackRes.data ?? [];
+  };
 
-  const [profileRes, categoriesRes] = await Promise.all([
-    profilePromise,
-    categoriesPromise,
+  const [
+    profileRes,
+    categoriesRes,
+    userChannels,
+    globalTheatricalVideos,
+    userFacebookVideos,
+    progressRes,
+    seriesStatusRes,
+    watchLaterRes,
+  ] = await Promise.all([
+    admin
+      .from('profiles')
+      .select('last_synced_at')
+      .eq('id', userId)
+      .maybeSingle(),
+    admin
+      .from('user_categories')
+      .select('id, user_id, name, color, sort_order, created_at')
+      .eq('user_id', userId)
+      .order('sort_order', { ascending: true })
+      .order('created_at', { ascending: true }),
+    fetchUserChannels(),
+    fetchGlobalTheatricalVideos(admin),
+    fetchUserFacebookVideos(),
+    admin
+      .from('watch_progress')
+      .select('video_id, progress_seconds, is_completed, last_watched_at')
+      .eq('user_id', userId),
+    admin
+      .from('user_series_status')
+      .select('series_key, status')
+      .eq('user_id', userId),
+    admin
+      .from('user_watch_later')
+      .select('video_id')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false }),
   ]);
+
   const lastSyncedAt = profileRes.data?.last_synced_at ?? null;
 
   // Tải bộ thể loại riêng của user (`user_categories`).
@@ -489,57 +534,12 @@ export async function loadWorkspaceDataForUser(
     .filter((c) => c.is_selected)
     .map((c) => c.channel_id);
 
-  // Two-Stage Fast Hydration:
-  // - Khi truyền `options.initialLimit` (90): chỉ lấy 90 video mới nhất để First Paint < 200ms
-  // - Khi không giới hạn (Giai đoạn 2 chạy ngầm): lấy 100% kho 6.000+ video qua vòng lặp `.range(from, from + 999)`
-  const fetchUserFacebookVideos = async (): Promise<RawVideoRow[]> => {
-    if (missingVideoColumnsCache.has('imported_by_user_id')) return [];
-    for (let attempt = 0; attempt < 6; attempt += 1) {
-      const res = await admin
-        .from('videos')
-        .select(buildAvailableVideoSelect())
-        .eq('imported_by_user_id', userId)
-        .order('published_at', { ascending: false })
-        .limit(1000);
-      if (!res.error) {
-        return (res.data ?? []) as unknown as RawVideoRow[];
-      }
-      const missingCol = extractMissingColumn(res.error.message);
-      if (missingCol && !missingVideoColumnsCache.has(missingCol)) {
-        missingVideoColumnsCache.add(missingCol);
-        if (missingCol === 'imported_by_user_id') return [];
-        continue;
-      }
-      return [];
-    }
-    return [];
-  };
-
-  const [
-    selectedVideosResult,
-    globalTheatricalVideos,
-    userFacebookVideos,
-    progressRes,
-    seriesStatusRes,
-    watchLaterRes,
-  ] = await Promise.all([
-    fetchAllSelectedVideos(admin, selectedChannelIds, options?.initialLimit),
-    fetchGlobalTheatricalVideos(admin),
-    fetchUserFacebookVideos(),
-    admin
-      .from('watch_progress')
-      .select('video_id, progress_seconds, is_completed, last_watched_at')
-      .eq('user_id', userId),
-    admin
-      .from('user_series_status')
-      .select('series_key, status')
-      .eq('user_id', userId),
-    admin
-      .from('user_watch_later')
-      .select('video_id')
-      .eq('user_id', userId)
-      .order('created_at', { ascending: false }),
-  ]);
+  // Two-Stage Fast Hydration: chỉ còn 1 truy vấn selectedVideos (7 truy vấn còn lại đã chạy song song ở đợt 1)
+  const selectedVideosResult = await fetchAllSelectedVideos(
+    admin,
+    selectedChannelIds,
+    options?.initialLimit,
+  );
 
   const selectedVideos = selectedVideosResult.rows;
   const hasMoreVideos = selectedVideosResult.hasMore;

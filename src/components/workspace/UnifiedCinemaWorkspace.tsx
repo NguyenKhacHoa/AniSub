@@ -3120,6 +3120,50 @@ export function UnifiedCinemaWorkspace({
         onClose={() => setIsFbOrganizerOpen(false)}
         facebookVideos={facebookVideos}
         userCategories={userCategories}
+        onOptimisticDelete={(videoIds) => {
+          const prevVideos = allVideos;
+          const prevQueue = watchQueue;
+          const prevActiveId = activeVideoId;
+          const prevSeriesKey = activeSeriesKey;
+          const delSet = new Set(videoIds);
+
+          setAllVideos((prev) => prev.filter((v) => !delSet.has(v.video_id)));
+          setWatchQueue((prev) => prev.filter((v) => !delSet.has(v.video_id)));
+          if (activeVideoId && delSet.has(activeVideoId)) {
+            setActiveVideoId(null);
+            setActiveSeriesKey(null);
+          }
+
+          return () => {
+            setAllVideos(prevVideos);
+            setWatchQueue(prevQueue);
+            setActiveVideoId(prevActiveId);
+            setActiveSeriesKey(prevSeriesKey);
+          };
+        }}
+        onOptimisticPatch={(updates) => {
+          const prevVideos = allVideos;
+          const map = new Map(updates.map((u) => [u.videoId, u]));
+          setAllVideos((prev) =>
+            prev.map((v) => {
+              const u = map.get(v.video_id);
+              if (!u) return v;
+              return {
+                ...v,
+                series_name: u.seriesName,
+                episode_number: u.episodeNumber,
+                episode_label: u.episodeLabel,
+                playlist_position: u.playlistPosition,
+                detected_genre: u.category ?? v.detected_genre,
+                thumbnail_url: u.thumbnailUrl ?? v.thumbnail_url,
+                merge_with_youtube: u.mergeWithYoutube,
+              };
+            }),
+          );
+          return () => {
+            setAllVideos(prevVideos);
+          };
+        }}
         onSaved={({
           channels: nextChannels,
           videos: nextVideos,
@@ -3128,36 +3172,9 @@ export function UnifiedCinemaWorkspace({
           if (Array.isArray(deletedIds) && deletedIds.length > 0) {
             const delSet = new Set(deletedIds);
             setAllVideos((prev) => prev.filter((v) => !delSet.has(v.video_id)));
-            setWatchQueue((prev) =>
-              prev.filter((v) => !delSet.has(v.video_id)),
-            );
-            if (activeVideoId && delSet.has(activeVideoId)) {
-              setActiveVideoId(null);
-              setActiveSeriesKey(null);
-            }
           }
           if (Array.isArray(nextChannels)) setChannels(nextChannels);
           if (Array.isArray(nextVideos)) setAllVideos(nextVideos);
-
-          // Đồng bộ 100% giữa Client & Server, xóa sạch cache router
-          router.refresh();
-          void fetch('/api/workspace', { cache: 'no-store' })
-            .then((r) => (r.ok ? r.json() : null))
-            .then(
-              (
-                ws: {
-                  channels?: ChannelWithSelection[];
-                  videos?: CinemaVideoItem[];
-                } | null,
-              ) => {
-                if (!ws) return;
-                if (Array.isArray(ws.channels)) setChannels(ws.channels);
-                if (Array.isArray(ws.videos)) setAllVideos(ws.videos);
-              },
-            )
-            .catch(() => {
-              // Silent fallback — state local đã cập nhật ngay lập tức
-            });
         }}
       />
 

@@ -9,7 +9,6 @@ import {
   Trash2,
   ListOrdered,
   Save,
-  Loader2,
   FolderPlus,
   Tv2,
   ImageIcon,
@@ -33,6 +32,19 @@ interface FacebookSeriesOrganizerProps {
   onClose: () => void;
   facebookVideos: CinemaVideoItem[];
   userCategories: UserCategoryItem[];
+  onOptimisticDelete?: (videoIds: string[]) => () => void;
+  onOptimisticPatch?: (
+    updates: Array<{
+      videoId: string;
+      seriesName: string | null;
+      episodeNumber: number | null;
+      episodeLabel: string | null;
+      playlistPosition: number;
+      category: string | null;
+      thumbnailUrl: string | null;
+      mergeWithYoutube: boolean;
+    }>,
+  ) => () => void;
   onSaved: (payload: {
     channels?: ChannelWithSelection[];
     videos?: CinemaVideoItem[];
@@ -60,6 +72,8 @@ export function FacebookSeriesOrganizer({
   onClose,
   facebookVideos,
   userCategories,
+  onOptimisticDelete,
+  onOptimisticPatch,
   onSaved,
 }: FacebookSeriesOrganizerProps) {
   const [drafts, setDrafts] = useState<DraftVideoItem[]>([]);
@@ -71,7 +85,6 @@ export function FacebookSeriesOrganizer({
   const [newSeriesName, setNewSeriesName] = useState('');
   const [newSeriesCategory, setNewSeriesCategory] = useState('');
   const [newSeriesThumb, setNewSeriesThumb] = useState('');
-  const [isSaving, setIsSaving] = useState(false);
   const [isRescanning, setIsRescanning] = useState(false);
 
   // Đồng bộ bản nháp khi modal mở (khởi tạo qua hàm reset khi nhấn mở)
@@ -301,12 +314,24 @@ export function FacebookSeriesOrganizer({
     );
   };
 
+  // 0ms Optimistic UI: xóa ngay lập tức trên modal & ngoài sảnh, chạy API DELETE ngầm, chỉ rollback nếu lỗi
   const handleDeleteVideosPermanently = async (
     videoIds: string[],
     label: string,
   ) => {
-    if (videoIds.length === 0 || isSaving || isRescanning) return;
-    setIsSaving(true);
+    if (videoIds.length === 0 || isRescanning) return;
+    const prevDrafts = drafts;
+    const delSet = new Set(videoIds);
+
+    // 1. Cập nhật tức thì 0ms
+    setDrafts((prev) => {
+      const base = prev.length > 0 ? prev : buildInitialDrafts(facebookVideos);
+      return base.filter((d) => !delSet.has(d.videoId));
+    });
+    const rollbackOuter = onOptimisticDelete?.(videoIds);
+    toast.success(`Đã xóa ${videoIds.length} tập (${label}).`);
+
+    // 2. Chạy API xóa ngầm
     try {
       const res = await fetch('/api/videos/facebook-organize', {
         method: 'DELETE',
@@ -315,27 +340,17 @@ export function FacebookSeriesOrganizer({
       });
       const payload = (await res.json().catch(() => ({}))) as {
         deletedIds?: string[];
-        deletedCount?: number;
-        channels?: ChannelWithSelection[];
-        videos?: CinemaVideoItem[];
         error?: string;
       };
       if (!res.ok || !payload.deletedIds?.length) {
-        toast.error(payload.error || `Không thể xóa ${label}.`);
-        return;
+        setDrafts(prevDrafts);
+        rollbackOuter?.();
+        toast.error(payload.error || `Xóa ${label} thất bại — đã khôi phục lại.`);
       }
-      const delSet = new Set(payload.deletedIds);
-      setDrafts((prev) => prev.filter((d) => !delSet.has(d.videoId)));
-      onSaved({
-        channels: payload.channels,
-        videos: payload.videos,
-        deletedIds: payload.deletedIds,
-      });
-      toast.success(`Đã xóa vĩnh viễn ${payload.deletedCount ?? payload.deletedIds.length} tập (${label}).`);
     } catch {
-      toast.error('Lỗi kết nối khi xóa video Facebook.');
-    } finally {
-      setIsSaving(false);
+      setDrafts(prevDrafts);
+      rollbackOuter?.();
+      toast.error('Lỗi kết nối khi xóa — đã khôi phục lại danh sách.');
     }
   };
 
@@ -368,11 +383,12 @@ export function FacebookSeriesOrganizer({
     toast.success(`Đã tạo bộ phim "${trimmed}" — bạn có thể chuyển tập vào bộ này.`);
   };
 
+  // 0ms Optimistic UI: áp dụng thay đổi lên sảnh & đóng modal ngay lập tức, chạy PATCH ngầm
   const handleSaveAll = async () => {
-    if (isSaving) return;
-    setIsSaving(true);
-    try {
-      const updates = effectiveDrafts.map((d) => ({
+    if (isRescanning) return;
+    const updates = effectiveDrafts
+      .filter((d) => !d.deleted)
+      .map((d) => ({
         videoId: d.videoId,
         seriesName:
           d.seriesName === UNGROUPED_SERIES_KEY ? null : d.seriesName.trim(),
@@ -382,9 +398,16 @@ export function FacebookSeriesOrganizer({
         category: d.category || null,
         thumbnailUrl: d.thumbnailUrl || null,
         mergeWithYoutube: d.mergeWithYoutube,
-        delete: d.deleted,
       }));
 
+    // 1. Cập nhật state ngoài sảnh và đóng modal trong 0ms
+    const rollbackOuter = onOptimisticPatch?.(updates);
+    setDrafts([]);
+    toast.success(`Đã lưu cấu trúc bộ & tập (${updates.length} mục)!`);
+    onClose();
+
+    // 2. Gửi PATCH lưu ngầm xuống Supabase
+    try {
       const res = await fetch('/api/videos/facebook-organize', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -392,40 +415,27 @@ export function FacebookSeriesOrganizer({
       });
 
       const payload = (await res.json().catch(() => ({}))) as {
-        updatedCount?: number;
-        deletedCount?: number;
         warning?: string | null;
-        channels?: ChannelWithSelection[];
-        videos?: CinemaVideoItem[];
         error?: string;
       };
 
       if (!res.ok) {
-        toast.error(payload.error || 'Không thể lưu thay đổi.');
+        rollbackOuter?.();
+        toast.error(payload.error || 'Lưu thay đổi thất bại — đã khôi phục lại.');
         return;
       }
 
-      onSaved({ channels: payload.channels, videos: payload.videos });
-      setDrafts([]);
       if (payload.warning) {
         toast.warning(payload.warning);
-      } else {
-        toast.success(
-          `Đã lưu cấu trúc bộ & tập (${payload.updatedCount ?? 0} cập nhật${
-            payload.deletedCount ? `, ${payload.deletedCount} đã xóa` : ''
-          })!`,
-        );
       }
-      onClose();
     } catch {
-      toast.error('Lỗi kết nối khi lưu phân tập Facebook.');
-    } finally {
-      setIsSaving(false);
+      rollbackOuter?.();
+      toast.error('Lỗi kết nối khi lưu — đã khôi phục lại trạng thái trước đó.');
     }
   };
 
   const handleRescanMetadata = async () => {
-    if (isRescanning || isSaving) return;
+    if (isRescanning) return;
     setIsRescanning(true);
     try {
       const res = await fetch('/api/videos/facebook-organize', {
@@ -489,7 +499,7 @@ export function FacebookSeriesOrganizer({
               type="button"
               variant="outline"
               onClick={() => void handleRescanMetadata()}
-              disabled={isRescanning || isSaving || facebookVideos.length === 0}
+              disabled={isRescanning || facebookVideos.length === 0}
               title="Tự động lấy lại tiêu đề, ảnh bìa, tên Fanpage từ Facebook và gom các mục Mùa/Tập vào chung 1 bộ phim"
               className="h-9 rounded-xl border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
             >
@@ -508,15 +518,11 @@ export function FacebookSeriesOrganizer({
             <Button
               type="button"
               onClick={() => void handleSaveAll()}
-              disabled={isSaving || isRescanning || effectiveDrafts.length === 0}
+              disabled={isRescanning || effectiveDrafts.length === 0}
               className="h-9 rounded-xl bg-[var(--accent-primary)] px-4 text-xs font-semibold text-[var(--accent-foreground)] cursor-pointer"
             >
-              {isSaving ? (
-                <Loader2 className="mr-1.5 size-3.5 animate-spin" />
-              ) : (
-                <Save className="mr-1.5 size-3.5" />
-              )}
-              <span>{isSaving ? 'Đang lưu...' : 'Lưu thay đổi'}</span>
+              <Save className="mr-1.5 size-3.5" />
+              <span>Lưu thay đổi</span>
             </Button>
 
             <button
@@ -792,7 +798,7 @@ export function FacebookSeriesOrganizer({
                     <div className="flex flex-wrap items-center gap-1.5">
                       <button
                         type="button"
-                        disabled={activeSeriesVideos.length === 0 || isSaving}
+                        disabled={activeSeriesVideos.length === 0 || isRescanning}
                         onClick={handleAutoNumberEpisodes}
                         className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--accent-primary)]/45 bg-[var(--accent-soft)] px-2.5 text-xs font-semibold text-[var(--accent-primary)] hover:opacity-90 disabled:opacity-50 cursor-pointer"
                       >
@@ -802,7 +808,7 @@ export function FacebookSeriesOrganizer({
 
                       <button
                         type="button"
-                        disabled={isSaving || isRescanning}
+                        disabled={isRescanning}
                         onClick={handleDeleteActiveSeries}
                         title={`Xóa vĩnh viễn toàn bộ ${activeSeriesVideos.length} tập trong bộ "${activeSeriesName}"`}
                         className="inline-flex h-7 items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 text-xs font-semibold text-rose-500 dark:text-rose-400 hover:bg-rose-500/20 disabled:opacity-50 cursor-pointer"

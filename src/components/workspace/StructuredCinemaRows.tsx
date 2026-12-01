@@ -261,7 +261,10 @@ const MovieCard = React.memo(function MovieCard({
         )}
 
         <span className="absolute bottom-2 right-2 rounded bg-black/85 px-1.5 py-0.5 text-xs font-medium tabular-nums text-white">
-          {formatDuration(video.duration_seconds)}
+          {video.source_platform === 'facebook' &&
+          (!video.duration_seconds || video.duration_seconds <= 0)
+            ? 'Nguồn FB'
+            : formatDuration(video.duration_seconds)}
         </span>
 
         {percent > 0 && (

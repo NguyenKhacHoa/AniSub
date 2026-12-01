@@ -61,6 +61,40 @@ interface ImportFacebookItemInput {
   title?: string;
   thumbnail?: string;
   author?: string;
+  durationSeconds?: number;
+  durationText?: string;
+}
+
+/**
+ * Parse thời lượng thật từ Bookmarklet (số giây hoặc chuỗi "02:45:10" / "45:10").
+ * Nếu không có thời lượng thật -> trả về 0 (tuyệt đối không gán giả 900s / 15:00).
+ */
+function parseFacebookDurationSeconds(
+  durationSeconds?: number,
+  durationText?: string,
+): number {
+  if (
+    typeof durationSeconds === 'number' &&
+    Number.isFinite(durationSeconds) &&
+    durationSeconds > 0
+  ) {
+    return Math.floor(durationSeconds);
+  }
+  if (typeof durationText === 'string' && durationText.trim()) {
+    const parts = durationText
+      .trim()
+      .split(':')
+      .map((p) => Number.parseInt(p, 10));
+    if (parts.every((n) => Number.isFinite(n) && n >= 0)) {
+      if (parts.length === 3) {
+        return parts[0] * 3600 + parts[1] * 60 + parts[2];
+      }
+      if (parts.length === 2) {
+        return parts[0] * 60 + parts[1];
+      }
+    }
+  }
+  return 0;
 }
 
 /**
@@ -205,6 +239,7 @@ export async function POST(request: Request) {
       userPrefix: string;
       bookmarkletThumb: string | null;
       bookmarkletAuthor: string | null;
+      durationSeconds: number;
     }
   >();
 
@@ -225,6 +260,10 @@ export async function POST(request: Request) {
           typeof item?.author === 'string' && item.author.trim()
             ? item.author.trim()
             : null,
+        durationSeconds: parseFacebookDurationSeconds(
+          item?.durationSeconds,
+          item?.durationText,
+        ),
       });
     }
   }
@@ -456,7 +495,7 @@ export async function POST(request: Request) {
           entry.ogDescription || `Nguồn Facebook: ${entry.finalUrl}`,
         thumbnail_url: coverThumb,
         published_at: new Date(baseTimeMs + idx * 1000).toISOString(),
-        duration_seconds: 900,
+        duration_seconds: entry.durationSeconds || 0,
         is_short: false,
         video_type: 'episode',
         detected_genre: matchedGenre || null,

@@ -23,17 +23,17 @@ User bật kênh / đăng ký kênh -> POST /api/channels/toggle | /api/youtube/
                                                                                            ▼
                                                                     Lưu vào bảng `videos` (Supabase)
 
-[2. Two-Stage Fast Hydration (< 200ms First Paint) + 30-item Progressive Window Rendering + Optimistic UI 0ms]
-Giai đoạn 1 (SSR < 200ms): HomePage -> loadWorkspaceDataForUser(userId, { initialLimit: 90 }) -> Render ngay 30 thẻ đầu tiên tức thì
+[2. Two-Stage Fast Hydration (< 200ms First Paint) + 8-Way Parallel Queries + Lightweight Payload + 0ms Optimistic UI]
+Giai đoạn 1 (SSR < 200ms): HomePage -> loadWorkspaceDataForUser(userId, { initialLimit: 90 }) -> Chạy song song 8 truy vấn độc lập (Promise.all), KHÔNG SELECT cột nặng (description, ai_summary, insight_data -> giảm >70% JSON payload) -> Render ngay 30 thẻ đầu tiên tức thì
                                                           │
                                                           ▼
 Giai đoạn 2 (Background RAM Preload): requestIdleCallback -> GET /api/workspace -> Vòng lặp .range(from, from + 999) vượt mốc 1.000 dòng PostgREST lấy 100% kho 6.000+ video vào RAM
                                                           │
                          ┌────────────────────────────────┴────────────────────────────────┐
                          ▼                                                                 ▼
-      [Render cuốn chiếu 30 thẻ/lô (rootMargin 800px)]                  [Tách luồng nền requestIdleCallback / 1500ms]
-   (React.memo SeriesCard/MovieCard + sddefault/hqdefault HD,          (Background Auto-Sync /api/cinema/discover & Delta Sync
-    content-visibility: auto, 0ms chờ mạng, 60fps GPU)                  chạy trễ sau mount, không làm đứng thanh điều hướng)
+      [Render cuốn chiếu 30 thẻ/lô + loading="lazy" decoding="async"]   [0ms Optimistic UI (Xóa / Lưu / Bật-tắt kênh)]
+   (React.memo SeriesCard/MovieCard, iframe Facebook lazy + skeleton,   (Cập nhật state local tức thì 0ms, chạy API ngầm,
+    content-visibility: auto, 60fps GPU)                                 không gọi router.refresh(), chỉ rollback khi lỗi)
 ```
 
 ## 2. Danh sách API Routes hiện hành (`src/app/api/`)
@@ -57,7 +57,7 @@ Tất cả các API dữ liệu người dùng đều bắt buộc đi qua kiể
 | `/api/videos/player-meta` | `GET` | Trích xuất tự động **Chapters** từ mô tả video (`src/lib/youtube/chapters.ts`) và tối đa **8 bình luận gắn mốc giờ (`Timestamp Highlights`)** có lượt thích cao nhất từ `commentThreads.list` (cache 30 phút), phục vụ dải Chapter và `⚡ Cảnh đắt giá từ cộng đồng` trong `TheaterStage`. |
 | `/api/series/status` | `POST` | Lưu/xóa trạng thái `following` (⭐ Theo dõi), `completed`, `hidden` (Ẩn bớt) và cài đặt tự động bỏ qua **`intro_seconds` / `outro_seconds`** theo từng bộ phim trong `public.user_series_status`. |
 | `/api/videos/watch-later` | `POST` | Toggle thêm/xóa video khỏi danh sách **Lưu Xem Sau** (`public.user_watch_later`). |
-| `/api/videos/import-facebook` | `GET`/`POST`/`OPTIONS` | **Facebook Quick-Import (Auto-Scan từng URL trần + OG Scraper + Gemini Auto-Grouping):** `GET` sinh token cá nhân ký HMAC-SHA256 cho nút Bookmarklet 1-Click (`📥 Quét FB -> AniSub`); `POST` **bắt buộc tự động scan từng URL Facebook độc lập** (`User-Agent: facebookexternalhit/1.1`) để lấy `og:description`, `og:title`, `og:image` và tên Fanpage trực tiếp từ bài đăng gốc (nhãn gõ trước link chỉ là fallback), trích xuất tên phim gốc (bỏ tag `[16+]`, `[FULL]`, phụ đề sau dấu `-`) và **giữ nguyên nguyên văn `episode_label`** (`Mùa 1 - 4`, `Mùa 5 - 8`, `Tập 1 - 25` — tuyệt đối không đổi `Mùa` thành `Tập`), tự động gom chung 100% link cùng bộ vào 1 bộ phim duy nhất. |
+| `/api/videos/import-facebook` | `GET`/`POST`/`OPTIONS` | **Facebook Quick-Import (Auto-Scan từng URL trần + OG Scraper + Gemini Auto-Grouping):** `GET` sinh token cá nhân ký HMAC-SHA256 cho nút Bookmarklet 1-Click (`📥 Quét FB -> AniSub`, tự động bấm mở rộng `"Xem thêm"`/`"See more"` lấy full caption và đọc thời lượng thật từ `<video>.duration` / text DOM); `POST` **bắt buộc tự động scan từng URL Facebook độc lập** (`User-Agent: facebookexternalhit/1.1`) để lấy `og:description`, `og:title`, `og:image` và tên Fanpage trực tiếp từ bài đăng gốc (nhãn gõ trước link chỉ là fallback), trích xuất tên phim gốc (bỏ tag `[16+]`, `[FULL]`, phụ đề sau dấu `-`), **giữ nguyên nguyên văn `episode_label`** (`Mùa 1 - 4`, `Mùa 5 - 8`, `Tập 1 - 25` — tuyệt đối không đổi `Mùa` thành `Tập`), lưu thời lượng thật (hoặc `0` nếu không có — không gán cứng `900s`/`15:00`), và tự động gom chung 100% link cùng bộ vào 1 bộ phim duy nhất. |
 | `/api/videos/facebook-organize` | `POST`/`PATCH`/`DELETE` | **Quản lý Bộ & Tập Kho Phim FB:** `POST` chạy **`Quét lại thông tin & Gom nhóm`** tự động lấy lại OG Metadata (`og:title`, `og:description`, `og:image`, tên Fanpage) và gom nhóm lại các video FB đã nhập trước đó; `PATCH` lưu hàng loạt thay đổi trong 1 request (đổi tên bộ, số tập `episode_number`, `playlist_position`, thể loại, ảnh bìa, công tắc `merge_with_youtube`, chuyển bộ); `DELETE` xóa thật trong Supabase bằng `SUPABASE_SERVICE_ROLE_KEY` theo danh sách `videoIds: string[]` (kiểm tra chặt `source_platform = 'facebook'` và `imported_by_user_id = user.id`, dùng `.select('video_id')` xác nhận số dòng thực sự bị xóa và trả HTTP `404` nếu xóa 0 dòng). |
 | `/api/channels/load-more-all` | `POST` | Kéo thêm 50 video cũ/kênh cho tối đa 3 kênh đang bật chưa hết lịch sử YouTube (Giai đoạn 2 của Two-Stage Infinite Scroll). |
 | `/api/channels/reclassify` | `POST` | Chạy lại Gemini Vision (1 đại diện / 1 Series) cho toàn bộ video của 1 kênh đa nhãn (bỏ qua `is_manual_tag = true` và kế thừa các bộ đã khóa tay). |
