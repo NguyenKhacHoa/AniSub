@@ -1,0 +1,438 @@
+'use client';
+
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  X,
+  Link2,
+  Bookmark,
+  Loader2,
+  Check,
+  Copy,
+  Sparkles,
+  Film,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import type {
+  ChannelWithSelection,
+  CinemaVideoItem,
+  UserCategoryItem,
+} from '@/types/workspace';
+
+interface FacebookImportModalProps {
+  open: boolean;
+  onClose: () => void;
+  existingSeriesTitles: string[];
+  userCategories: UserCategoryItem[];
+  defaultSeriesTitle?: string;
+  onImported: (payload: {
+    channels?: ChannelWithSelection[];
+    videos?: CinemaVideoItem[];
+  }) => void;
+}
+
+type ModalTab = 'paste' | 'bookmarklet';
+
+/**
+ * Phân tích nội dung dán hàng loạt từ textarea:
+ * Hỗ trợ mỗi dòng là 1 URL thuần, hoặc dạng "Tên tập | https://www.facebook.com/..."
+ */
+function parseBulkFacebookLines(
+  rawText: string,
+): Array<{ url: string; title?: string }> {
+  const lines = rawText
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const items: Array<{ url: string; title?: string }> = [];
+  for (const line of lines) {
+    const urlMatch = line.match(
+      /(https?:\/\/(?:www\.|m\.|web\.)?(?:facebook\.com|fb\.watch)\/[^\s|]+)/i,
+    );
+    if (!urlMatch?.[1]) continue;
+    const url = urlMatch[1].replace(/[),.;]+$/, '');
+    const titlePart = line
+      .replace(urlMatch[0], '')
+      .replace(/^[\s|–—-]+|[\s|–—-]+$/g, '')
+      .trim();
+    items.push({
+      url,
+      title: titlePart || undefined,
+    });
+  }
+  return items;
+}
+
+/**
+ * Tạo chuỗi mã JavaScript Bookmarklet gọn nhẹ để kéo thả lên thanh dấu trang trình duyệt.
+ * Khi bấm trên trang Facebook, tự quét toàn bộ link /videos/, /watch/, /reel/, /posts/ kèm tiêu đề
+ * và gửi CORS trực tiếp về `/api/videos/import-facebook` kèm toast thông báo ngay trên Facebook.
+ */
+function buildFacebookBookmarkletCode(origin: string, token: string): string {
+  const safeOrigin = JSON.stringify(origin);
+  const safeToken = JSON.stringify(token);
+  const fnBody = `(()=>{var showToast=function(msg,isErr){var el=document.createElement('div');el.textContent=msg;el.style.cssText='position:fixed;bottom:24px;right:24px;z-index:2147483647;padding:12px 16px;border-radius:12px;font:600 13px/1.4 system-ui,sans-serif;color:#fff;box-shadow:0 12px 30px rgba(0,0,0,.45);background:'+(isErr?'#e11d48':'#059669');document.body.appendChild(el);setTimeout(function(){el.remove();},4500);};var anchors=Array.from(document.querySelectorAll('a[href*="/videos/"],a[href*="/watch/"],a[href*="/reel/"],a[href*="/posts/"]'));var seen=new Set();var items=[];anchors.forEach(function(a){try{var href=a.href;if(!href||seen.has(href))return;seen.add(href);var t=(a.getAttribute('aria-label')||a.textContent||'').replace(/\\s+/g,' ').trim();if(!t||t.length<4){var card=a.closest('[role="article"]')||a.parentElement;t=(card&&card.textContent||'').replace(/\\s+/g,' ').trim().slice(0,140);}items.push({url:href,title:t.slice(0,160)});}catch(e){}});if(items.length===0&&/(videos|watch|reel|posts)/.test(location.href)){items.push({url:location.href,title:document.title.replace(/\\s*\\|\\s*Facebook$/i,'').trim()});}if(!items.length){showToast('AniSub: Không tìm thấy link video Facebook nào trên trang này.',true);return;}var series=window.prompt('AniSub tìm thấy '+items.length+' video Facebook.\\nNhập tên Bộ phim cần ghép vào (hoặc để trống để tự tách):','');if(series===null)return;showToast('AniSub: Đang gửi '+items.length+' video về rạp phim...',false);fetch(${safeOrigin}+'/api/videos/import-facebook',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+${safeToken}},body:JSON.stringify({items:items,targetSeriesTitle:series.trim()})}).then(function(r){return r.json().then(function(d){return{ok:r.ok,d:d};});}).then(function(res){if(!res.ok){showToast('AniSub lỗi: '+(res.d&&res.d.error||'Không thể nhập'),true);}else{showToast('AniSub: Đã nhập thành công '+(res.d.importedCount||items.length)+' tập từ Facebook!',false);}}).catch(function(err){showToast('AniSub lỗi kết nối: '+(err&&err.message||err),true);});})();`;
+  return `javascript:${encodeURIComponent(fnBody)}`;
+}
+
+export function FacebookImportModal({
+  open,
+  onClose,
+  existingSeriesTitles,
+  userCategories,
+  defaultSeriesTitle = '',
+  onImported,
+}: FacebookImportModalProps) {
+  const [activeTab, setActiveTab] = useState<ModalTab>('paste');
+  const [rawUrlsText, setRawUrlsText] = useState('');
+  const [seriesInputOverride, setSeriesInputOverride] = useState<{
+    base: string;
+    value: string;
+  } | null>(null);
+  const targetSeriesTitle =
+    seriesInputOverride && seriesInputOverride.base === defaultSeriesTitle
+      ? seriesInputOverride.value
+      : defaultSeriesTitle;
+  const setTargetSeriesTitle = (val: string) =>
+    setSeriesInputOverride({ base: defaultSeriesTitle, value: val });
+
+  const [selectedCategory, setSelectedCategory] = useState('');
+  const [isImporting, setIsImporting] = useState(false);
+
+  const [bookmarkletToken, setBookmarkletToken] = useState<string | null>(null);
+  const [isLoadingToken, setIsLoadingToken] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
+  const bookmarkletAnchorRef = useRef<HTMLAnchorElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    function handleEsc(e: KeyboardEvent) {
+      if (e.key === 'Escape') onClose();
+    }
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [open, onClose]);
+
+  const handleSelectBookmarkletTab = async () => {
+    setActiveTab('bookmarklet');
+    if (bookmarkletToken || isLoadingToken) return;
+    setIsLoadingToken(true);
+    try {
+      const res = await fetch('/api/videos/import-facebook', {
+        cache: 'no-store',
+      });
+      const data = (await res.json().catch(() => ({}))) as { token?: string };
+      if (data.token) {
+        setBookmarkletToken(data.token);
+      } else {
+        toast.error('Không thể khởi tạo mã Bookmarklet.');
+      }
+    } catch {
+      toast.error('Không thể khởi tạo mã Bookmarklet.');
+    } finally {
+      setIsLoadingToken(false);
+    }
+  };
+
+  const parsedItems = useMemo(
+    () => parseBulkFacebookLines(rawUrlsText),
+    [rawUrlsText],
+  );
+
+  const bookmarkletHref = useMemo(() => {
+    if (!bookmarkletToken || typeof window === 'undefined') return '';
+    return buildFacebookBookmarkletCode(window.location.origin, bookmarkletToken);
+  }, [bookmarkletToken]);
+
+  // Gán thuộc tính href javascript:... qua DOM ref để tránh cảnh báo bảo mật tĩnh của React
+  useEffect(() => {
+    if (bookmarkletAnchorRef.current && bookmarkletHref) {
+      bookmarkletAnchorRef.current.setAttribute('href', bookmarkletHref);
+    }
+  }, [bookmarkletHref, activeTab, open]);
+
+  if (!open) return null;
+
+  const handleBulkImport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (parsedItems.length === 0 || isImporting) return;
+
+    setIsImporting(true);
+    try {
+      const res = await fetch('/api/videos/import-facebook', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          items: parsedItems,
+          targetSeriesTitle: targetSeriesTitle.trim() || undefined,
+          category: selectedCategory || undefined,
+        }),
+      });
+      const payload = (await res.json().catch(() => ({}))) as {
+        importedCount?: number;
+        warning?: string | null;
+        channels?: ChannelWithSelection[];
+        videos?: CinemaVideoItem[];
+        error?: string;
+      };
+
+      if (!res.ok) {
+        toast.error(payload.error || 'Không thể nhập video từ Facebook.');
+        return;
+      }
+
+      onImported({ channels: payload.channels, videos: payload.videos });
+      if (payload.warning) {
+        toast.warning(payload.warning);
+      } else {
+        toast.success(
+          `Đã nhập thành công ${payload.importedCount ?? parsedItems.length} tập phim từ Facebook!`,
+        );
+      }
+      setRawUrlsText('');
+      onClose();
+    } catch {
+      toast.error('Lỗi kết nối khi nhập danh sách link Facebook.');
+    } finally {
+      setIsImporting(false);
+    }
+  };
+
+  const handleCopyBookmarklet = async () => {
+    if (!bookmarkletHref) return;
+    try {
+      await navigator.clipboard.writeText(bookmarkletHref);
+      setCopiedCode(true);
+      toast.success('Đã sao chép mã Bookmarklet — dán vào URL của 1 dấu trang mới!');
+      window.setTimeout(() => setCopiedCode(false), 2500);
+    } catch {
+      toast.error('Không thể sao chép vào clipboard.');
+    }
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Nhập nhanh tập phim từ Facebook"
+      className="fixed inset-0 z-[60] flex items-center justify-center p-4"
+    >
+      <div
+        onClick={onClose}
+        className="absolute inset-0 bg-black/65 backdrop-blur-sm"
+      />
+
+      <div className="relative z-10 flex w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-2xl">
+        {/* Header */}
+        <div className="flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-5 py-3.5">
+          <div className="flex items-center gap-2.5">
+            <div className="flex size-8 items-center justify-center rounded-lg bg-blue-500/15 text-blue-400">
+              <Film className="size-4" />
+            </div>
+            <div>
+              <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                Bù tập phim từ Facebook
+              </h2>
+              <p className="text-[11px] text-[var(--text-secondary)]">
+                Gom tập bị cắt trên YouTube vào chung 1 danh sách phát trên AniSub
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Đóng cửa sổ nhập Facebook"
+            className="flex size-8 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] cursor-pointer"
+          >
+            <X className="size-4" />
+          </button>
+        </div>
+
+        {/* 2 Tab chuyển đổi */}
+        <div className="flex items-center gap-1 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/50 px-5 py-2.5">
+          <button
+            type="button"
+            onClick={() => setActiveTab('paste')}
+            className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors cursor-pointer ${
+              activeTab === 'paste'
+                ? 'bg-[var(--accent-primary)] text-[var(--accent-foreground)]'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <Link2 className="size-3.5" />
+            <span>1. Dán danh sách link FB</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleSelectBookmarkletTab()}
+            className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors cursor-pointer ${
+              activeTab === 'bookmarklet'
+                ? 'bg-[var(--accent-primary)] text-[var(--accent-foreground)]'
+                : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <Bookmark className="size-3.5" />
+            <span>2. Bookmarklet 1-Click</span>
+          </button>
+        </div>
+
+        {/* Nội dung Tab */}
+        {activeTab === 'paste' ? (
+          <form onSubmit={handleBulkImport} className="flex flex-col gap-3.5 p-5">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label className="mb-1 block text-xs font-medium text-[var(--text-primary)]">
+                  Ghép vào bộ phim (tùy chọn)
+                </label>
+                <Input
+                  list="anisub-series-datalist"
+                  value={targetSeriesTitle}
+                  onChange={(e) => setTargetSeriesTitle(e.target.value)}
+                  placeholder="Chọn hoặc gõ tên bộ phim..."
+                  className="h-9 rounded-xl border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs text-[var(--text-primary)]"
+                />
+                <datalist id="anisub-series-datalist">
+                  {existingSeriesTitles.slice(0, 120).map((title) => (
+                    <option key={title} value={title} />
+                  ))}
+                </datalist>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-medium text-[var(--text-primary)]">
+                  Thể loại (tùy chọn)
+                </label>
+                <select
+                  value={selectedCategory}
+                  onChange={(e) => setSelectedCategory(e.target.value)}
+                  className="h-9 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
+                >
+                  <option value="">Tự kế thừa từ bộ phim</option>
+                  {userCategories.map((cat) => (
+                    <option key={cat.id || cat.name} value={cat.name}>
+                      {cat.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div>
+              <div className="mb-1 flex items-center justify-between">
+                <label className="text-xs font-medium text-[var(--text-primary)]">
+                  Danh sách link video Facebook (1 hoặc nhiều dòng)
+                </label>
+                <span className="text-[11px] tabular-nums text-[var(--text-secondary)]">
+                  Đã nhận diện: <strong>{parsedItems.length}</strong> link hợp lệ
+                </span>
+              </div>
+              <textarea
+                rows={6}
+                value={rawUrlsText}
+                onChange={(e) => setRawUrlsText(e.target.value)}
+                placeholder={`Dán mỗi dòng 1 link Facebook (/videos/, /watch/, /reel/, /posts/):\nTập 11 | https://www.facebook.com/fanpage/videos/123456789\nTập 12 | https://www.facebook.com/watch/?v=987654321`}
+                className="w-full resize-none rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 text-xs leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] outline-none focus:border-[var(--accent-primary)]"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={onClose}
+                className="h-9 rounded-xl border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 text-xs text-[var(--text-primary)] cursor-pointer"
+              >
+                Hủy
+              </Button>
+              <Button
+                type="submit"
+                disabled={parsedItems.length === 0 || isImporting}
+                className="h-9 rounded-xl bg-[var(--accent-primary)] px-4 text-xs font-semibold text-[var(--accent-foreground)] cursor-pointer"
+              >
+                {isImporting ? (
+                  <>
+                    <Loader2 className="mr-1.5 size-3.5 animate-spin" />
+                    <span>Đang nhập...</span>
+                  </>
+                ) : (
+                  <span>
+                    Nhập ngay ({parsedItems.length} tập)
+                  </span>
+                )}
+              </Button>
+            </div>
+          </form>
+        ) : (
+          <div className="flex flex-col gap-4 p-5">
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-4">
+              <p className="text-xs font-medium text-[var(--text-primary)]">
+                Kéo thả nút bên dưới lên <strong>Thanh Dấu Trang (Bookmarks Bar)</strong> của trình duyệt:
+              </p>
+
+              <div className="mt-3 flex flex-wrap items-center gap-2.5">
+                {isLoadingToken ? (
+                  <span className="inline-flex h-10 items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 text-xs text-[var(--text-secondary)]">
+                    <Loader2 className="size-3.5 animate-spin" />
+                    <span>Đang tạo nút Bookmarklet cá nhân...</span>
+                  </span>
+                ) : (
+                  <>
+                    <a
+                      ref={bookmarkletAnchorRef}
+                      href="#bookmarklet"
+                      onClick={(e) => {
+                        e.preventDefault();
+                        toast.info(
+                          'Hãy giữ chuột và kéo nút này thả lên Thanh Dấu Trang (Ctrl+Shift+B để hiện thanh dấu trang).',
+                        );
+                      }}
+                      draggable
+                      className="inline-flex h-10 items-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 text-xs font-semibold text-[var(--accent-foreground)] shadow-sm transition-opacity hover:opacity-90 cursor-grab active:cursor-grabbing"
+                    >
+                      <Sparkles className="size-3.5" />
+                      <span>📥 Quét FB -&gt; AniSub</span>
+                    </a>
+
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => void handleCopyBookmarklet()}
+                      disabled={!bookmarkletHref}
+                      className="h-10 rounded-xl border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs text-[var(--text-primary)] cursor-pointer"
+                    >
+                      {copiedCode ? (
+                        <Check className="mr-1.5 size-3.5 text-emerald-500" />
+                      ) : (
+                        <Copy className="mr-1.5 size-3.5" />
+                      )}
+                      <span>{copiedCode ? 'Đã sao chép' : 'Sao chép mã'}</span>
+                    </Button>
+                  </>
+                )}
+              </div>
+            </div>
+
+            <ol className="flex flex-col gap-2 text-xs text-[var(--text-secondary)]">
+              <li>
+                <strong className="text-[var(--text-primary)]">Bước 1:</strong>{' '}
+                Nhấn <kbd className="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-[11px]">Ctrl + Shift + B</kbd> để hiện Thanh Dấu Trang, sau đó kéo nút{' '}
+                <strong className="text-[var(--text-primary)]">📥 Quét FB -&gt; AniSub</strong> thả lên đó.
+              </li>
+              <li>
+                <strong className="text-[var(--text-primary)]">Bước 2:</strong>{' '}
+                Mở tab Fanpage / Playlist video trên Facebook (cuộn qua các tập bạn muốn lấy).
+              </li>
+              <li>
+                <strong className="text-[var(--text-primary)]">Bước 3:</strong>{' '}
+                Bấm vào dấu trang <strong className="text-[var(--text-primary)]">📥 Quét FB -&gt; AniSub</strong> — toàn bộ link tập phim sẽ tự động gửi thẳng về AniSub kèm thông báo ngay trên trang Facebook.
+              </li>
+            </ol>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

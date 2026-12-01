@@ -142,6 +142,9 @@ export type VideoRow = {
   hot_score?: number | null;
   is_upcoming?: boolean | null;
   scheduled_start_at?: string | null;
+  source_platform?: 'youtube' | 'facebook' | null;
+  external_url?: string | null;
+  imported_by_user_id?: string | null;
   created_at: string;
 };
 

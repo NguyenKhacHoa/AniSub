@@ -133,6 +133,7 @@ interface TheaterStageProps {
     durationSeconds: number,
   ) => void;
   onSummaryGenerated: (videoId: string, aiSummary: string) => void;
+  onOpenFacebookImport?: (seriesTitle?: string) => void;
   onClose: () => void;
 }
 
@@ -159,6 +160,7 @@ export function TheaterStage({
   onSelectVideo,
   onSaveProgress,
   onSummaryGenerated,
+  onOpenFacebookImport,
   onClose,
 }: TheaterStageProps) {
   const playerAnchorRef = useRef<HTMLDivElement>(null);
@@ -334,6 +336,13 @@ export function TheaterStage({
     handleAdvanceToNext();
   }, [effectiveNextVideo, nextQueuedVideo, handleAdvanceToNext]);
 
+  const isFacebookVideo =
+    video.source_platform === 'facebook' && Boolean(video.external_url);
+  const facebookEmbedUrl =
+    isFacebookVideo && video.external_url
+      ? `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(video.external_url)}&show_text=false&autoplay=true`
+      : null;
+
   const {
     containerRef,
     currentTime,
@@ -345,7 +354,7 @@ export function TheaterStage({
     playVideo,
     pauseVideo,
   } = useYouTubePlayer({
-    videoId: video.video_id,
+    videoId: isFacebookVideo ? '' : video.video_id,
     initialProgressSeconds: video.progress_seconds,
     initialDurationSeconds: video.duration_seconds,
     playbackRate,
@@ -974,12 +983,22 @@ export function TheaterStage({
                     : 'relative size-full bg-black'
                 }
               >
-                <div ref={containerRef} className="size-full" />
+                {facebookEmbedUrl ? (
+                  <iframe
+                    src={facebookEmbedUrl}
+                    title={video.title}
+                    className="size-full border-0"
+                    allow="autoplay; clipboard-write; encrypted-media; picture-in-picture; web-share"
+                    allowFullScreen
+                  />
+                ) : (
+                  <div ref={containerRef} className="size-full" />
+                )}
               </div>
             </div>
           </div>
 
-          {/* Thanh công cụ nhanh: Tua Bỏ Qua Intro (+30s / +60s / +90s), Auto-Skip Intro/Outro & Khóa Tốc Độ Phát */}
+          {/* Thanh công cụ nhanh: Tua Bỏ Qua Intro (+30s / +60s / +90s), Auto-Skip Intro/Outro, + Bù tập từ FB & Khóa Tốc Độ Phát */}
           <div
             className={
               isMinimized
@@ -988,55 +1007,101 @@ export function TheaterStage({
             }
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              {/* Cụm nút Tua nhanh bỏ Intro */}
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-secondary)]">
-                  <FastForward className="size-3.5 text-[var(--accent-primary)]" />
-                  <span className="hidden sm:inline">Tua nhanh:</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => handleSkipIntro(30)}
-                  className="inline-flex h-7 items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium tabular-nums text-[var(--text-primary)] transition-colors hover:border-[var(--accent-primary)]/60 hover:bg-[var(--bg-elevated)] cursor-pointer"
-                >
-                  +30s
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSkipIntro(60)}
-                  title="Bỏ qua Intro +60 giây (Phím S)"
-                  className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--accent-primary)]/45 bg-[var(--accent-soft)] px-2.5 text-xs font-semibold tabular-nums text-[var(--accent-primary)] transition-opacity hover:opacity-90 cursor-pointer"
-                >
-                  <span>+60s (Bỏ Intro)</span>
-                  <kbd className="hidden rounded bg-black/20 px-1 font-mono text-[10px] sm:inline">
-                    S
-                  </kbd>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => handleSkipIntro(90)}
-                  className="inline-flex h-7 items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium tabular-nums text-[var(--text-primary)] transition-colors hover:border-[var(--accent-primary)]/60 hover:bg-[var(--bg-elevated)] cursor-pointer"
-                >
-                  +90s
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShowSkipSettings((prev) => !prev)}
-                  title="Cài đặt tự động bỏ qua Intro & chuyển tập trước Outro riêng cho bộ phim này"
-                  className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition-colors cursor-pointer ${
-                    skipPref.introSeconds > 0 || skipPref.outroSeconds > 0
-                      ? 'border-emerald-500/45 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
-                      : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  <SlidersHorizontal className="size-3 shrink-0" />
-                  <span>
-                    {skipPref.introSeconds > 0 || skipPref.outroSeconds > 0
-                      ? `Auto: ${skipPref.introSeconds}s / -${skipPref.outroSeconds}s`
-                      : 'Nhớ Intro/Outro'}
+              {isFacebookVideo ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex h-7 items-center rounded-lg border border-blue-500/35 bg-blue-500/15 px-2.5 text-xs font-semibold text-blue-500 dark:text-blue-300">
+                    Nguồn Facebook
                   </span>
-                </button>
-              </div>
+                  {video.external_url && (
+                    <a
+                      href={video.external_url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]"
+                    >
+                      <span>Mở gốc trên FB</span>
+                      <ArrowUpRight className="size-3.5" />
+                    </a>
+                  )}
+                  {onOpenFacebookImport && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenFacebookImport(
+                          activeSeries?.seriesTitle || video.series_name || '',
+                        )
+                      }
+                      className="inline-flex h-7 items-center gap-1 rounded-lg border border-blue-500/40 bg-blue-500/10 px-2.5 text-xs font-semibold text-blue-500 dark:text-blue-300 hover:bg-blue-500/20 cursor-pointer"
+                    >
+                      <span>+ Bù tập từ FB</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                /* Cụm nút Tua nhanh bỏ Intro */
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-secondary)]">
+                    <FastForward className="size-3.5 text-[var(--accent-primary)]" />
+                    <span className="hidden sm:inline">Tua nhanh:</span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => handleSkipIntro(30)}
+                    className="inline-flex h-7 items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium tabular-nums text-[var(--text-primary)] transition-colors hover:border-[var(--accent-primary)]/60 hover:bg-[var(--bg-elevated)] cursor-pointer"
+                  >
+                    +30s
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSkipIntro(60)}
+                    title="Bỏ qua Intro +60 giây (Phím S)"
+                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--accent-primary)]/45 bg-[var(--accent-soft)] px-2.5 text-xs font-semibold tabular-nums text-[var(--accent-primary)] transition-opacity hover:opacity-90 cursor-pointer"
+                  >
+                    <span>+60s (Bỏ Intro)</span>
+                    <kbd className="hidden rounded bg-black/20 px-1 font-mono text-[10px] sm:inline">
+                      S
+                    </kbd>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSkipIntro(90)}
+                    className="inline-flex h-7 items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2.5 text-xs font-medium tabular-nums text-[var(--text-primary)] transition-colors hover:border-[var(--accent-primary)]/60 hover:bg-[var(--bg-elevated)] cursor-pointer"
+                  >
+                    +90s
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShowSkipSettings((prev) => !prev)}
+                    title="Cài đặt tự động bỏ qua Intro & chuyển tập trước Outro riêng cho bộ phim này"
+                    className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2 text-[11px] font-medium transition-colors cursor-pointer ${
+                      skipPref.introSeconds > 0 || skipPref.outroSeconds > 0
+                        ? 'border-emerald-500/45 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    <SlidersHorizontal className="size-3 shrink-0" />
+                    <span>
+                      {skipPref.introSeconds > 0 || skipPref.outroSeconds > 0
+                        ? `Auto: ${skipPref.introSeconds}s / -${skipPref.outroSeconds}s`
+                        : 'Nhớ Intro/Outro'}
+                    </span>
+                  </button>
+                  {onOpenFacebookImport && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenFacebookImport(
+                          activeSeries?.seriesTitle || video.series_name || '',
+                        )
+                      }
+                      title="Bù các tập bị cắt từ Fanpage Facebook vào chung bộ phim này"
+                      className="inline-flex h-7 items-center gap-1 rounded-lg border border-blue-500/40 bg-blue-500/10 px-2.5 text-[11px] font-semibold text-blue-500 dark:text-blue-300 transition-colors hover:bg-blue-500/20 cursor-pointer"
+                    >
+                      <span>+ Bù tập từ FB</span>
+                    </button>
+                  )}
+                </div>
+              )}
 
               {/* Cụm chọn & khóa Tốc độ phát */}
               <div className="flex flex-wrap items-center gap-1.5">

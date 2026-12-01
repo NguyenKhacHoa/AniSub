@@ -11,6 +11,7 @@ import { TheaterStage } from '@/components/workspace/TheaterStage';
 import { StructuredCinemaRows } from '@/components/workspace/StructuredCinemaRows';
 import { SeriesGrid } from '@/components/workspace/SeriesGrid';
 import { ChannelVaultDrawer } from '@/components/workspace/ChannelVaultDrawer';
+import { FacebookImportModal } from '@/components/workspace/FacebookImportModal';
 import { WhitelistModal } from '@/components/workspace/WhitelistModal';
 import { createClient } from '@/lib/supabase/client';
 import {
@@ -312,6 +313,8 @@ export function UnifiedCinemaWorkspace({
   const [watchQueue, setWatchQueue] = useState<CinemaVideoItem[]>([]);
   const [recommendedOrderIds, setRecommendedOrderIds] = useState<string[]>([]);
   const [isVaultOpen, setIsVaultOpen] = useState(false);
+  const [isFbImportOpen, setIsFbImportOpen] = useState(false);
+  const [fbImportDefaultSeries, setFbImportDefaultSeries] = useState('');
 
   // Khôi phục Hàng đợi phát tức thì (`watchQueue`) từ sessionStorage
   useEffect(() => {
@@ -2826,6 +2829,10 @@ export function UnifiedCinemaWorkspace({
               onSelectVideo={handleSelectVideo}
               onSaveProgress={handleSaveWatchProgress}
               onSummaryGenerated={handleSummaryGenerated}
+              onOpenFacebookImport={(seriesTitle) => {
+                setFbImportDefaultSeries(seriesTitle ?? '');
+                setIsFbImportOpen(true);
+              }}
               onClose={() => {
                 setIsPlayerMinimized(false);
                 setActiveVideoId(null);
@@ -3014,7 +3021,23 @@ export function UnifiedCinemaWorkspace({
         onDeleteCategory={handleDeleteCategory}
         onReclassifyChannel={handleReclassifyChannel}
         onLoadMoreChannelVideos={handleLoadMoreChannelVideos}
+        onOpenFacebookImport={() => {
+          setFbImportDefaultSeries('');
+          setIsFbImportOpen(true);
+        }}
         onQuickAddChannel={handleSubscribeChannel}
+      />
+
+      <FacebookImportModal
+        open={isFbImportOpen}
+        onClose={() => setIsFbImportOpen(false)}
+        existingSeriesTitles={allSeriesGroups.map((s) => s.seriesTitle)}
+        userCategories={userCategories}
+        defaultSeriesTitle={fbImportDefaultSeries}
+        onImported={({ channels: nextChannels, videos: nextVideos }) => {
+          if (Array.isArray(nextChannels)) setChannels(nextChannels);
+          if (Array.isArray(nextVideos)) setAllVideos(nextVideos);
+        }}
       />
 
       <WhitelistModal

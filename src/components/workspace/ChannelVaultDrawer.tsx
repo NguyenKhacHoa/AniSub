@@ -104,6 +104,7 @@ interface ChannelVaultDrawerProps {
   onDeleteCategory?: (id: string) => Promise<boolean>;
   onReclassifyChannel: (channelId: string) => void;
   onLoadMoreChannelVideos: (channelId: string) => void;
+  onOpenFacebookImport?: () => void;
   onQuickAddChannel?: (
     handleOrUrl: string,
     channelTitle?: string,
@@ -144,6 +145,7 @@ export function ChannelVaultDrawer({
   onDeleteCategory,
   onReclassifyChannel,
   onLoadMoreChannelVideos,
+  onOpenFacebookImport,
   onQuickAddChannel,
 }: ChannelVaultDrawerProps) {
   const [activeTab, setActiveTab] = useState<VaultTab>('all');
@@ -529,22 +531,36 @@ export function ChannelVaultDrawer({
             </div>
           )}
 
-          {activeChannels.length > 0 && (
-            <button
-              type="button"
-              disabled={isReclassifyingAll || isSyncing || isSyncingAllLibrary}
-              onClick={onReclassifyAll}
-              title="Chạy lại Gemini AI chuẩn hóa phân loại cho các kênh đa nhãn"
-              className="ml-auto inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--ai-accent)]/50 hover:text-[var(--ai-accent)] disabled:opacity-50 cursor-pointer"
-            >
-              {isReclassifyingAll ? (
-                <Loader2 className="size-3 animate-spin" />
-              ) : (
-                <Sparkles className="size-3" />
-              )}
-              <span>Chuẩn hóa AI</span>
-            </button>
-          )}
+          <div className="ml-auto flex items-center gap-1.5">
+            {onOpenFacebookImport && (
+              <button
+                type="button"
+                onClick={onOpenFacebookImport}
+                title="Nhập hàng loạt link video Facebook hoặc cài Bookmarklet 1-Click"
+                className="inline-flex h-7 items-center gap-1 rounded-lg border border-blue-500/40 bg-blue-500/10 px-2.5 text-[11px] font-semibold text-blue-500 dark:text-blue-300 transition-colors hover:bg-blue-500/20 cursor-pointer"
+              >
+                <Plus className="size-3" />
+                <span>Bù tập từ FB</span>
+              </button>
+            )}
+
+            {activeChannels.length > 0 && (
+              <button
+                type="button"
+                disabled={isReclassifyingAll || isSyncing || isSyncingAllLibrary}
+                onClick={onReclassifyAll}
+                title="Chạy lại Gemini AI chuẩn hóa phân loại cho các kênh đa nhãn"
+                className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-[11px] font-medium text-[var(--text-secondary)] hover:border-[var(--ai-accent)]/50 hover:text-[var(--ai-accent)] disabled:opacity-50 cursor-pointer"
+              >
+                {isReclassifyingAll ? (
+                  <Loader2 className="size-3 animate-spin" />
+                ) : (
+                  <Sparkles className="size-3" />
+                )}
+                <span>Chuẩn hóa AI</span>
+              </button>
+            )}
+          </div>
         </div>
 
         {/* 3. THANH TÌM KIẾM & THÊM KÊNH THỐNG NHẤT + 3 TAB DANH SÁCH */}

@@ -79,6 +79,9 @@ interface RawVideoRow {
   hot_score?: number | null;
   is_upcoming?: boolean | null;
   scheduled_start_at?: string | null;
+  source_platform?: 'youtube' | 'facebook' | null;
+  external_url?: string | null;
+  imported_by_user_id?: string | null;
   created_at: string;
 }
 
@@ -111,6 +114,9 @@ const DESIRED_VIDEO_COLUMNS = [
   'hot_score',
   'is_upcoming',
   'scheduled_start_at',
+  'source_platform',
+  'external_url',
+  'imported_by_user_id',
   'created_at',
 ] as const;
 
@@ -655,6 +661,9 @@ export async function loadWorkspaceDataForUser(
           : (fallbackHot?.hot_score ?? 0),
         is_upcoming: v.is_upcoming === true,
         scheduled_start_at: v.scheduled_start_at ?? null,
+        source_platform: v.source_platform === 'facebook' ? 'facebook' : 'youtube',
+        external_url: v.external_url ?? null,
+        imported_by_user_id: v.imported_by_user_id ?? null,
         detected_genre: resolvedGenre,
         channel_title: channel?.title ?? v.channel_id,
         progress_seconds: progress?.progress_seconds ?? 0,

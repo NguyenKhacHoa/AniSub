@@ -38,8 +38,9 @@ function buildThumbnailCandidates(
     pushUnique(thumbnailUrl.trim());
   }
 
-  // 2. Fallback chuẩn sắc nét 480x360 có mặt trên mọi video hợp lệ của YouTube
-  if (videoId) {
+  // 2. Fallback chuẩn sắc nét 480x360 chỉ áp dụng cho video YouTube (bỏ qua video nguồn Facebook `fb_...`)
+  const isExternalNonYoutube = videoId.startsWith('fb_');
+  if (videoId && !isExternalNonYoutube) {
     pushUnique(`https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`);
   }
 
@@ -53,6 +54,7 @@ export const VideoThumbnail = React.memo(function VideoThumbnail({
   className = 'object-cover',
   onUnavailable,
 }: VideoThumbnailProps) {
+  const isExternalNonYoutube = videoId.startsWith('fb_');
   const candidates = useMemo(
     () => buildThumbnailCandidates(videoId, thumbnailUrl),
     [videoId, thumbnailUrl],
@@ -70,7 +72,7 @@ export const VideoThumbnail = React.memo(function VideoThumbnail({
   const advanceToFallback = () => {
     const nextIndex = activeIndex + 1;
     setErrorState({ key: sourceKey, index: nextIndex });
-    if (nextIndex >= candidates.length && videoId) {
+    if (nextIndex >= candidates.length && videoId && !isExternalNonYoutube) {
       onUnavailable?.(videoId);
     }
   };
