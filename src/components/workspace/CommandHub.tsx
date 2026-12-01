@@ -44,6 +44,8 @@ interface CommandHubProps {
   queueCount?: number;
   onOpenVault?: () => void;
   onOpenQueue?: () => void;
+  onOpenFacebookImport?: () => void;
+  onOpenFacebookOrganizer?: () => void;
   cinemaFormatFilter?: CinemaFormatFilter;
   onChangeCinemaFormatFilter?: (fmt: CinemaFormatFilter) => void;
   theatricalCategory?: TheatricalCategoryFilter;
@@ -110,6 +112,8 @@ export function CommandHub({
   queueCount = 0,
   onOpenVault,
   onOpenQueue,
+  onOpenFacebookImport,
+  onOpenFacebookOrganizer,
   cinemaFormatFilter = 'all',
   onChangeCinemaFormatFilter,
   theatricalCategory = 'all',
@@ -168,6 +172,7 @@ export function CommandHub({
 
   const isExplore = viewMode === 'explore';
   const isTheatrical = viewMode === 'theatrical';
+  const isFacebookSpace = viewMode === 'facebook';
   const isEmptyNewUserSubscribed =
     viewMode === 'cinema' && selectedChannelCount === 0;
 
@@ -186,7 +191,7 @@ export function CommandHub({
       aria-label="Command Hub — Thanh tìm kiếm và lọc nhanh"
       className="flex flex-col gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 sm:px-4 sm:py-3.5"
     >
-      {/* Hàng 1: Ô tìm kiếm rộng rãi trung tâm + Cụm thao tác nhanh gọn ở góc phải (Kho Kênh, Hàng đợi, Sync) */}
+      {/* Hàng 1: Ô tìm kiếm rộng rãi trung tâm + Cụm thao tác nhanh gọn ở góc phải */}
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div className="relative min-w-[220px] flex-1 max-w-2xl">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-[var(--text-secondary)]" />
@@ -198,9 +203,11 @@ export function CommandHub({
             placeholder={
               isTheatrical
                 ? 'Tìm phim chiếu rạp, tên phim, kênh...'
-                : isExplore
-                  ? 'Tìm trong video đề xuất...'
-                  : 'Tìm nhanh tên phim, tập hoặc kênh đăng ký...'
+                : isFacebookSpace
+                  ? 'Tìm bộ phim hoặc tập trong Kho Phim FB...'
+                  : isExplore
+                    ? 'Tìm trong video đề xuất...'
+                    : 'Tìm nhanh tên phim, tập hoặc kênh đăng ký...'
             }
             aria-label="Tìm kiếm nhanh phim hoặc kênh"
             className="h-10 w-full rounded-xl border-[var(--border-subtle)] bg-[var(--bg-canvas)] pl-10 pr-16 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]"
@@ -223,84 +230,112 @@ export function CommandHub({
 
         {/* Cụm thao tác nhanh góc phải */}
         <div className="flex items-center gap-2">
-          {onOpenVault && (
-            <button
-              type="button"
-              onClick={onOpenVault}
-              title="Mở Kho Kênh Đăng Ký"
-              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent-primary)]/50 hover:bg-[var(--bg-elevated)] cursor-pointer"
-            >
-              <FolderKanban className="size-3.5 text-[var(--accent-primary)]" />
-              <span className="hidden sm:inline">Kho Kênh</span>
-              {selectedChannelCount > 0 && (
-                <span className="rounded-md bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-[var(--text-secondary)]">
-                  {selectedChannelCount}
-                </span>
+          {isFacebookSpace ? (
+            <>
+              {onOpenFacebookImport && (
+                <button
+                  type="button"
+                  onClick={onOpenFacebookImport}
+                  title="Dán hàng loạt link Facebook hoặc cài Bookmarklet 1-Click"
+                  className="inline-flex h-10 items-center gap-1.5 rounded-xl bg-[var(--accent-primary)] px-3.5 text-xs font-semibold text-[var(--accent-foreground)] transition-opacity hover:opacity-90 cursor-pointer"
+                >
+                  <span>+ Nhập Link FB</span>
+                </button>
               )}
-            </button>
-          )}
-
-          {onOpenQueue && (
-            <button
-              type="button"
-              onClick={onOpenQueue}
-              title={
-                queueCount > 0
-                  ? `Mở Hàng đợi phát (${queueCount} video)`
-                  : 'Hàng đợi phát đang trống'
-              }
-              className={`inline-flex h-10 items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-colors cursor-pointer ${
-                queueCount > 0
-                  ? 'border-[var(--accent-primary)]/50 bg-[var(--accent-soft)] text-[var(--accent-primary)] hover:opacity-90'
-                  : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              <ListOrdered className="size-3.5" />
-              <span className="hidden sm:inline">Hàng đợi</span>
-              {queueCount > 0 && (
-                <span className="rounded-md bg-[var(--accent-primary)] px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-[var(--accent-foreground)]">
-                  {queueCount}
-                </span>
+              {onOpenFacebookOrganizer && (
+                <button
+                  type="button"
+                  onClick={onOpenFacebookOrganizer}
+                  title="Tạo bộ phim, đánh số tập, đổi thứ tự tập và nối sang YouTube"
+                  className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent-primary)]/50 hover:bg-[var(--bg-elevated)] cursor-pointer"
+                >
+                  <SlidersHorizontal className="size-3.5 text-[var(--accent-primary)]" />
+                  <span>Quản lý Bộ &amp; Tập</span>
+                </button>
               )}
-            </button>
-          )}
-
-          {isExplore ? (
-            <button
-              type="button"
-              disabled={isLoadingExplore}
-              onClick={onRefreshExplore}
-              title="Làm mới gợi ý khám phá"
-              className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent-primary)]/50 hover:bg-[var(--bg-elevated)] disabled:opacity-60 cursor-pointer"
-            >
-              <RefreshCw
-                className={`size-3.5 text-[var(--accent-primary)] ${
-                  isLoadingExplore ? 'animate-spin' : ''
-                }`}
-              />
-              <span>{isLoadingExplore ? 'Đang tìm...' : 'Làm mới'}</span>
-            </button>
+            </>
           ) : (
-            onTriggerDeltaSync && (
-              <button
-                type="button"
-                disabled={isDeltaSyncing}
-                onClick={onTriggerDeltaSync}
-                title={
-                  isTheatrical
-                    ? 'Quét & xác minh thêm Phim Chiếu Rạp mới từ YouTube'
-                    : 'Đồng bộ nhanh video mới từ các kênh đang bật'
-                }
-                className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent-primary)]/50 hover:bg-[var(--bg-elevated)] disabled:opacity-60 cursor-pointer"
-              >
-                <RefreshCw
-                  className={`size-3.5 text-[var(--accent-primary)] ${
-                    isDeltaSyncing ? 'animate-spin' : ''
+            <>
+              {onOpenVault && (
+                <button
+                  type="button"
+                  onClick={onOpenVault}
+                  title="Mở Kho Kênh Đăng Ký"
+                  className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent-primary)]/50 hover:bg-[var(--bg-elevated)] cursor-pointer"
+                >
+                  <FolderKanban className="size-3.5 text-[var(--accent-primary)]" />
+                  <span className="hidden sm:inline">Kho Kênh</span>
+                  {selectedChannelCount > 0 && (
+                    <span className="rounded-md bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-[var(--text-secondary)]">
+                      {selectedChannelCount}
+                    </span>
+                  )}
+                </button>
+              )}
+
+              {onOpenQueue && (
+                <button
+                  type="button"
+                  onClick={onOpenQueue}
+                  title={
+                    queueCount > 0
+                      ? `Mở Hàng đợi phát (${queueCount} video)`
+                      : 'Hàng đợi phát đang trống'
+                  }
+                  className={`inline-flex h-10 items-center gap-1.5 rounded-xl border px-3 text-xs font-medium transition-colors cursor-pointer ${
+                    queueCount > 0
+                      ? 'border-[var(--accent-primary)]/50 bg-[var(--accent-soft)] text-[var(--accent-primary)] hover:opacity-90'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
                   }`}
-                />
-                <span>{isDeltaSyncing ? 'Đang sync...' : 'Sync'}</span>
-              </button>
-            )
+                >
+                  <ListOrdered className="size-3.5" />
+                  <span className="hidden sm:inline">Hàng đợi</span>
+                  {queueCount > 0 && (
+                    <span className="rounded-md bg-[var(--accent-primary)] px-1.5 py-0.5 text-[11px] font-semibold tabular-nums text-[var(--accent-foreground)]">
+                      {queueCount}
+                    </span>
+                  )}
+                </button>
+              )}
+
+              {isExplore ? (
+                <button
+                  type="button"
+                  disabled={isLoadingExplore}
+                  onClick={onRefreshExplore}
+                  title="Làm mới gợi ý khám phá"
+                  className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent-primary)]/50 hover:bg-[var(--bg-elevated)] disabled:opacity-60 cursor-pointer"
+                >
+                  <RefreshCw
+                    className={`size-3.5 text-[var(--accent-primary)] ${
+                      isLoadingExplore ? 'animate-spin' : ''
+                    }`}
+                  />
+                  <span>{isLoadingExplore ? 'Đang tìm...' : 'Làm mới'}</span>
+                </button>
+              ) : (
+                onTriggerDeltaSync && (
+                  <button
+                    type="button"
+                    disabled={isDeltaSyncing}
+                    onClick={onTriggerDeltaSync}
+                    title={
+                      isTheatrical
+                        ? 'Quét & xác minh thêm Phim Chiếu Rạp mới từ YouTube'
+                        : 'Đồng bộ nhanh video mới từ các kênh đang bật'
+                    }
+                    className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--text-primary)] transition-colors hover:border-[var(--accent-primary)]/50 hover:bg-[var(--bg-elevated)] disabled:opacity-60 cursor-pointer"
+                  >
+                    <RefreshCw
+                      className={`size-3.5 text-[var(--accent-primary)] ${
+                        isDeltaSyncing ? 'animate-spin' : ''
+                      }`}
+                    />
+                    <span>{isDeltaSyncing ? 'Đang sync...' : 'Sync'}</span>
+                  </button>
+                )
+              )}
+            </>
           )}
         </div>
       </div>

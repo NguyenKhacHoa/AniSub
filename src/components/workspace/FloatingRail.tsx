@@ -7,6 +7,7 @@ import {
   Clapperboard,
   Film,
   Compass,
+  Tv2,
   Clock,
   Bookmark,
   FolderKanban,
@@ -228,6 +229,27 @@ export function FloatingRail({
               <Clapperboard className="size-5 shrink-0" />
               {expanded && (
                 <span className="truncate text-sm">Phim Chiếu Rạp</span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onChangeViewMode('facebook')}
+              aria-current={
+                viewMode === 'facebook' && !isVaultOpen ? 'page' : undefined
+              }
+              title="Kho Phim FB (Tập bù & Bộ phim nhập từ Facebook)"
+              className={`flex h-10 items-center rounded-xl transition-colors cursor-pointer ${
+                expanded ? 'w-full gap-3 px-3' : 'w-full justify-center'
+              } ${
+                viewMode === 'facebook' && !isVaultOpen
+                  ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] font-medium'
+                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <Tv2 className="size-5 shrink-0" />
+              {expanded && (
+                <span className="truncate text-sm">Kho Phim FB</span>
               )}
             </button>
           </nav>
@@ -587,6 +609,22 @@ export function FloatingRail({
         >
           <Compass className="size-5" />
           <span>Khám phá</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onChangeViewMode('facebook')}
+          aria-current={
+            viewMode === 'facebook' && !isVaultOpen ? 'page' : undefined
+          }
+          className={`flex flex-col items-center justify-center gap-1 text-xs cursor-pointer ${
+            viewMode === 'facebook' && !isVaultOpen
+              ? 'text-[var(--accent-primary)] font-medium'
+              : 'text-[var(--text-secondary)]'
+          }`}
+        >
+          <Tv2 className="size-5" />
+          <span>Phim FB</span>
         </button>
 
         <button

@@ -14,7 +14,7 @@ Toàn bộ trải nghiệm rạp chiếu phim được hợp nhất trên **1 m�
 - **Thành phần bên trong:**
   1. Logo **AniSub**: Bấm để tải lại toàn trang (`window.location.reload()` giúp PWA nhận ngay bản deploy Vercel mới nhất mà không cần đóng/mở lại app).
   2. **Chỉ giữ đúng 2 nhóm điều hướng cốt lõi** (xóa bỏ hoàn toàn danh sách `THỂ LOẠI` ở cột trái để tránh lặp lại với thanh lọc ngang):
-     - *Nhóm 1 (Không gian xem phim):* **Đã đăng ký**, **Khám phá**, **Phim Chiếu Rạp**.
+     - *Nhóm 1 (Không gian xem phim):* **Đã đăng ký**, **Khám phá**, **Phim Chiếu Rạp**, **Kho Phim FB**.
      - *Nhóm 2 (Thư viện cá nhân):* **Đang cày dở**, **Xem sau (`{count}`)**, **Kho Kênh** (+ **Khiên Quản Trị** dành riêng Admin).
   3. Cụm đáy: Nút **Đổi Theme** (chọn nhanh 4 bộ Theme) + nút **Tài khoản Google** (Avatar + tên thật, Popover quản lý Whitelist & Đăng xuất).
 

@@ -43,6 +43,7 @@ export type WorkspaceViewMode =
   | 'cinema'
   | 'explore'
   | 'theatrical'
+  | 'facebook'
   | 'continue'
   | 'watch_later';
 export type VideoTypeFilter = 'all' | 'episode' | 'full_movie';

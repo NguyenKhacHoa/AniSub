@@ -343,6 +343,16 @@ export function TheaterStage({
       ? `https://www.facebook.com/plugins/video.php?href=${encodeURIComponent(video.external_url)}&show_text=false&autoplay=true`
       : null;
 
+  // Tự động lưu tiến độ & trạng thái đã xem cho video Facebook sau 30 giây mở phát (giống luồng watch_progress của YouTube)
+  useEffect(() => {
+    if (!isFacebookVideo) return;
+    const dur = video.duration_seconds || 900;
+    const timer = window.setTimeout(() => {
+      onSaveProgress(video.video_id, Math.max(60, Math.floor(dur * 0.92)), dur);
+    }, 30000);
+    return () => window.clearTimeout(timer);
+  }, [isFacebookVideo, video.video_id, video.duration_seconds, onSaveProgress]);
+
   const {
     containerRef,
     currentTime,
@@ -1012,6 +1022,22 @@ export function TheaterStage({
                   <span className="inline-flex h-7 items-center rounded-lg border border-blue-500/35 bg-blue-500/15 px-2.5 text-xs font-semibold text-blue-500 dark:text-blue-300">
                     Nguồn Facebook
                   </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const dur = video.duration_seconds || 900;
+                      onSaveProgress(video.video_id, dur, dur);
+                      toast.success('Đã đánh dấu tập này là đã xem!');
+                    }}
+                    className={`inline-flex h-7 items-center gap-1 rounded-lg border px-2.5 text-xs font-medium transition-colors cursor-pointer ${
+                      isCompletedLive
+                        ? 'border-emerald-500/45 bg-emerald-500/15 text-emerald-500'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
+                    }`}
+                  >
+                    <Check className="size-3.5" />
+                    <span>{isCompletedLive ? 'Đã xem' : 'Đánh dấu đã xem'}</span>
+                  </button>
                   {video.external_url && (
                     <a
                       href={video.external_url}

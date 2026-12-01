@@ -12,6 +12,7 @@ import { StructuredCinemaRows } from '@/components/workspace/StructuredCinemaRow
 import { SeriesGrid } from '@/components/workspace/SeriesGrid';
 import { ChannelVaultDrawer } from '@/components/workspace/ChannelVaultDrawer';
 import { FacebookImportModal } from '@/components/workspace/FacebookImportModal';
+import { FacebookSeriesOrganizer } from '@/components/workspace/FacebookSeriesOrganizer';
 import { WhitelistModal } from '@/components/workspace/WhitelistModal';
 import { createClient } from '@/lib/supabase/client';
 import {
@@ -314,6 +315,7 @@ export function UnifiedCinemaWorkspace({
   const [recommendedOrderIds, setRecommendedOrderIds] = useState<string[]>([]);
   const [isVaultOpen, setIsVaultOpen] = useState(false);
   const [isFbImportOpen, setIsFbImportOpen] = useState(false);
+  const [isFbOrganizerOpen, setIsFbOrganizerOpen] = useState(false);
   const [fbImportDefaultSeries, setFbImportDefaultSeries] = useState('');
 
   // Khôi phục Hàng đợi phát tức thì (`watchQueue`) từ sessionStorage
@@ -459,12 +461,26 @@ export function UnifiedCinemaWorkspace({
     [allVideos],
   );
 
+  const facebookVideos = useMemo(
+    () =>
+      allVideos.filter(
+        (v) =>
+          !v.is_unavailable &&
+          !unavailableSet.has(v.video_id) &&
+          (v.source_platform === 'facebook' || v.video_id.startsWith('fb_')),
+      ),
+    [allVideos, unavailableSet],
+  );
+
   const filteredVideos = useMemo(() => {
     const query = debouncedSearchQuery.trim().toLowerCase();
     const matched = allVideos.filter((v) => {
       if (v.is_short || v.is_unavailable || unavailableSet.has(v.video_id)) {
         return false;
       }
+
+      const isFb =
+        v.source_platform === 'facebook' || v.video_id.startsWith('fb_');
 
       // Không gian "Phim Chiếu Rạp" độc lập hoàn toàn với bộ lọc kênh Đã đăng ký
       if (viewMode === 'theatrical') {
@@ -478,13 +494,27 @@ export function UnifiedCinemaWorkspace({
         if (!matchesTheatricalSafeCategory(v, theatricalCategory)) {
           return false;
         }
+      } else if (viewMode === 'facebook') {
+        // Không gian "Kho Phim FB": chỉ hiển thị các video nguồn Facebook thuộc user hiện tại
+        if (!isFb) return false;
+        if (videoType === 'episode' && v.video_type !== 'episode') {
+          return false;
+        }
+        if (videoType === 'full_movie' && v.video_type !== 'full_movie') {
+          return false;
+        }
+        if (genreFilter !== 'all' && v.detected_genre !== genreFilter) {
+          return false;
+        }
       } else {
         if (viewMode === 'watch_later') {
           if (!watchLaterSet.has(v.video_id)) return false;
         } else {
-          // Cô lập tuyệt đối tab Đã đăng ký & Đang cày dở theo danh sách kênh của chính user:
-          // nếu user chưa bật kênh nào (selectedChannelIds.size === 0) -> trả về rỗng [], tuyệt đối KHÔNG trộn Phim Chiếu Rạp toàn cục.
-          if (!selectedChannelIds.has(v.channel_id)) {
+          // Video Facebook chỉ xuất hiện trong tab Đã đăng ký khi bật "Nối tập vào bộ YouTube trùng tên"
+          if (isFb) {
+            if (!v.merge_with_youtube) return false;
+          } else if (!selectedChannelIds.has(v.channel_id)) {
+            // Cô lập tuyệt đối tab Đã đăng ký & Đang cày dở theo danh sách kênh của chính user
             return false;
           }
           if (viewMode === 'continue') {
@@ -606,15 +636,23 @@ export function UnifiedCinemaWorkspace({
   }, [allVideos, exploreVideos, activeVideoId]);
 
   // Gom nhóm toàn bộ video tập lẻ thành các Bộ phim (Series Playlist) ngay trong bộ nhớ
+  // - Khi ở Kho Phim FB: chỉ gom các video Facebook của user
+  // - Khi ở Đã đăng ký: gom các kênh YouTube đang bật + các tập FB đã bật "Nối tập vào bộ YouTube trùng tên"
   const allSeriesGroups = useMemo(() => {
-    const channelVideos = allVideos.filter(
-      (v) =>
-        !v.is_unavailable &&
-        !unavailableSet.has(v.video_id) &&
-        selectedChannelIds.has(v.channel_id),
-    );
+    const channelVideos = allVideos.filter((v) => {
+      if (v.is_unavailable || unavailableSet.has(v.video_id)) return false;
+      const isFb =
+        v.source_platform === 'facebook' || v.video_id.startsWith('fb_');
+      if (viewMode === 'facebook') {
+        return isFb;
+      }
+      if (isFb) {
+        return v.merge_with_youtube === true;
+      }
+      return selectedChannelIds.has(v.channel_id);
+    });
     return groupVideosIntoSeries(channelVideos);
-  }, [allVideos, selectedChannelIds, unavailableSet]);
+  }, [allVideos, selectedChannelIds, unavailableSet, viewMode]);
 
   const filteredSeriesGroups = useMemo(() => {
     const query = debouncedSearchQuery.trim().toLowerCase();
@@ -2856,6 +2894,11 @@ export function UnifiedCinemaWorkspace({
               selectedChannelCount={selectedChannelIds.size}
               queueCount={watchQueue.length}
               onOpenVault={() => setIsVaultOpen(true)}
+              onOpenFacebookImport={() => {
+                setFbImportDefaultSeries('');
+                setIsFbImportOpen(true);
+              }}
+              onOpenFacebookOrganizer={() => setIsFbOrganizerOpen(true)}
               onOpenQueue={() => {
                 if (watchQueue.length > 0) {
                   handlePlayFromQueue(watchQueue[0]);
@@ -2924,9 +2967,37 @@ export function UnifiedCinemaWorkspace({
           )}
 
         {authStatus === 'authenticated' &&
-        viewMode === 'cinema' &&
-        videoType === 'episode' &&
-        selectedChannelIds.size > 0 ? (
+        viewMode === 'facebook' &&
+        facebookVideos.length === 0 ? (
+          <section
+            aria-label="Kho Phim FB đang trống"
+            className="flex flex-1 flex-col items-center justify-center rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-6 py-16 text-center"
+          >
+            <h2 className="text-lg font-semibold text-[var(--text-primary)]">
+              Kho Phim FB của bạn chưa có tập nào
+            </h2>
+            <p className="mt-1.5 max-w-md text-sm text-[var(--text-secondary)]">
+              Dán hàng loạt link video Facebook hoặc dùng nút Bookmarklet 1-Click
+              để gom các tập phim bị cắt trên YouTube vào chung 1 nơi.
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setFbImportDefaultSeries('');
+                setIsFbImportOpen(true);
+              }}
+              className="mt-5 inline-flex h-10 items-center gap-2 rounded-xl bg-[var(--accent-primary)] px-5 text-sm font-semibold text-[var(--accent-foreground)] transition-opacity hover:opacity-90 cursor-pointer"
+            >
+              <span>+ Nhập Link FB ngay</span>
+            </button>
+          </section>
+        ) : authStatus === 'authenticated' &&
+          ((viewMode === 'cinema' &&
+            videoType === 'episode' &&
+            selectedChannelIds.size > 0) ||
+            (viewMode === 'facebook' &&
+              videoType !== 'full_movie' &&
+              filteredSeriesGroups.length > 0)) ? (
           <SeriesGrid
             seriesList={filteredSeriesGroups}
             activeSeriesKey={activeSeriesKey}
@@ -2970,22 +3041,26 @@ export function UnifiedCinemaWorkspace({
                 ? 'Khám phá YouTube — Kênh mới hợp gu của bạn'
                 : viewMode === 'theatrical'
                   ? 'Phim Chiếu Rạp — Anime/Hoạt Hình & Điện Ảnh Người Đóng'
-                  : viewMode === 'watch_later'
-                    ? `Danh sách Xem sau (${watchLaterList.length})`
-                    : activeVideo
-                      ? `Đề xuất cùng thể loại [${activeVideo.detected_genre ?? UNASSIGNED_CATEGORY_LABEL}] & Tập tiếp theo`
-                      : undefined
+                  : viewMode === 'facebook'
+                    ? 'Kho Phim FB — Phim & Tập bổ sung từ Facebook'
+                    : viewMode === 'watch_later'
+                      ? `Danh sách Xem sau (${watchLaterList.length})`
+                      : activeVideo
+                        ? `Đề xuất cùng thể loại [${activeVideo.detected_genre ?? UNASSIGNED_CATEGORY_LABEL}] & Tập tiếp theo`
+                        : undefined
             }
             sectionSubtitle={
               viewMode === 'explore'
                 ? 'Gợi ý cá nhân hóa từ lịch sử xem & Like YouTube (đã lọc bỏ Shorts, ưu tiên kênh chưa theo dõi)'
                 : viewMode === 'theatrical'
                   ? 'Kho phim điện ảnh chiếu rạp tích lũy không giới hạn (65–165 phút), xác minh thực tế qua Google Search Grounding & chặn tuyệt đối Kinh dị'
-                  : viewMode === 'watch_later'
-                    ? 'Các video bạn đã đánh dấu lưu lại để cày sau — bấm biểu tượng Bookmark để gỡ sau khi xem xong'
-                    : activeVideo
-                      ? 'Ưu tiên tập kế tiếp cùng bộ/kênh, theo sau là gợi ý cùng thể loại đã làm mới ngẫu nhiên'
-                      : undefined
+                  : viewMode === 'facebook'
+                    ? 'Quản lý bộ phim, đánh số tập và phát trực tiếp qua trình phát nhúng Facebook'
+                    : viewMode === 'watch_later'
+                      ? 'Các video bạn đã đánh dấu lưu lại để cày sau — bấm biểu tượng Bookmark để gỡ sau khi xem xong'
+                      : activeVideo
+                        ? 'Ưu tiên tập kế tiếp cùng bộ/kênh, theo sau là gợi ý cùng thể loại đã làm mới ngẫu nhiên'
+                        : undefined
             }
             onSelectVideo={handleSelectVideo}
             onCycleVideoGenre={handleCycleVideoGenre}
@@ -3035,6 +3110,17 @@ export function UnifiedCinemaWorkspace({
         userCategories={userCategories}
         defaultSeriesTitle={fbImportDefaultSeries}
         onImported={({ channels: nextChannels, videos: nextVideos }) => {
+          if (Array.isArray(nextChannels)) setChannels(nextChannels);
+          if (Array.isArray(nextVideos)) setAllVideos(nextVideos);
+        }}
+      />
+
+      <FacebookSeriesOrganizer
+        open={isFbOrganizerOpen}
+        onClose={() => setIsFbOrganizerOpen(false)}
+        facebookVideos={facebookVideos}
+        userCategories={userCategories}
+        onSaved={({ channels: nextChannels, videos: nextVideos }) => {
           if (Array.isArray(nextChannels)) setChannels(nextChannels);
           if (Array.isArray(nextVideos)) setAllVideos(nextVideos);
         }}

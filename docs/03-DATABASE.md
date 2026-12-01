@@ -162,6 +162,7 @@ CREATE TABLE public.videos (
   source_platform TEXT DEFAULT 'youtube', -- 'youtube' | 'facebook'
   external_url TEXT, -- URL gốc trên Facebook khi source_platform = 'facebook'
   imported_by_user_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL, -- Chủ sở hữu nhập video từ Facebook
+  merge_with_youtube BOOLEAN DEFAULT FALSE, -- TRUE = Tự động nối tập FB vào bộ YouTube trùng tên ở tab Đã đăng ký
   created_at TIMESTAMPTZ DEFAULT NOW()
 );
 
@@ -169,6 +170,7 @@ CREATE TABLE public.videos (
 -- ALTER TABLE public.videos ADD COLUMN IF NOT EXISTS source_platform TEXT DEFAULT 'youtube';
 -- ALTER TABLE public.videos ADD COLUMN IF NOT EXISTS external_url TEXT;
 -- ALTER TABLE public.videos ADD COLUMN IF NOT EXISTS imported_by_user_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL;
+-- ALTER TABLE public.videos ADD COLUMN IF NOT EXISTS merge_with_youtube BOOLEAN DEFAULT FALSE;
 -- ALTER TABLE public.videos ADD COLUMN IF NOT EXISTS is_manual_tag BOOLEAN DEFAULT FALSE;
 -- ALTER TABLE public.videos ADD COLUMN IF NOT EXISTS insight_data JSONB;
 -- ALTER TABLE public.videos ADD COLUMN IF NOT EXISTS is_theatrical_movie BOOLEAN DEFAULT FALSE;

@@ -1,0 +1,710 @@
+'use client';
+
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  X,
+  Plus,
+  ArrowUp,
+  ArrowDown,
+  Trash2,
+  ListOrdered,
+  Save,
+  Loader2,
+  FolderPlus,
+  Tv2,
+  ImageIcon,
+  Link2,
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Switch } from '@/components/ui/switch';
+import type {
+  ChannelWithSelection,
+  CinemaVideoItem,
+  UserCategoryItem,
+} from '@/types/workspace';
+
+interface FacebookSeriesOrganizerProps {
+  open: boolean;
+  onClose: () => void;
+  facebookVideos: CinemaVideoItem[];
+  userCategories: UserCategoryItem[];
+  onSaved: (payload: {
+    channels?: ChannelWithSelection[];
+    videos?: CinemaVideoItem[];
+  }) => void;
+}
+
+interface DraftVideoItem {
+  videoId: string;
+  title: string;
+  seriesName: string;
+  episodeNumber: number | null;
+  playlistPosition: number;
+  category: string;
+  thumbnailUrl: string;
+  mergeWithYoutube: boolean;
+  deleted: boolean;
+}
+
+const UNGROUPED_SERIES_KEY = 'Chưa gom bộ (Video lẻ)';
+
+export function FacebookSeriesOrganizer({
+  open,
+  onClose,
+  facebookVideos,
+  userCategories,
+  onSaved,
+}: FacebookSeriesOrganizerProps) {
+  const [drafts, setDrafts] = useState<DraftVideoItem[]>([]);
+  const [customSeriesList, setCustomSeriesList] = useState<string[]>([]);
+  const [selectedSeries, setSelectedSeries] = useState<string>('');
+  const [isCreatingNew, setIsCreatingNew] = useState(false);
+  const [newSeriesName, setNewSeriesName] = useState('');
+  const [newSeriesCategory, setNewSeriesCategory] = useState('');
+  const [newSeriesThumb, setNewSeriesThumb] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
+
+  // Đồng bộ bản nháp khi modal mở (khởi tạo qua hàm reset khi nhấn mở)
+  const buildInitialDrafts = (videos: CinemaVideoItem[]): DraftVideoItem[] => {
+    const sorted = [...videos].sort((a, b) => {
+      const epA = a.episode_number ?? a.playlist_position ?? 99999;
+      const epB = b.episode_number ?? b.playlist_position ?? 99999;
+      if (epA !== epB) return epA - epB;
+      return (
+        new Date(a.published_at).getTime() - new Date(b.published_at).getTime()
+      );
+    });
+    return sorted.map((v, idx) => ({
+      videoId: v.video_id,
+      title: v.title,
+      seriesName: v.series_name?.trim() || UNGROUPED_SERIES_KEY,
+      episodeNumber: v.episode_number,
+      playlistPosition: v.playlist_position ?? idx + 1,
+      category: v.detected_genre?.trim() || '',
+      thumbnailUrl: v.thumbnail_url?.trim() || '',
+      mergeWithYoutube: v.merge_with_youtube === true,
+      deleted: false,
+    }));
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    function handleEsc(e: KeyboardEvent) {
+      if (e.key === 'Escape') onClose();
+    }
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [open, onClose]);
+
+  const effectiveDrafts = useMemo(
+    () => (drafts.length > 0 ? drafts : buildInitialDrafts(facebookVideos)),
+    [drafts, facebookVideos],
+  );
+
+  // Danh sách toàn bộ tên bộ phim FB (gồm cả bộ mới tạo tay)
+  const seriesNames = useMemo(() => {
+    const set = new Set<string>();
+    for (const d of effectiveDrafts) {
+      if (!d.deleted) {
+        set.add(d.seriesName || UNGROUPED_SERIES_KEY);
+      }
+    }
+    for (const name of customSeriesList) {
+      if (name.trim()) set.add(name.trim());
+    }
+    return Array.from(set).sort((a, b) => {
+      if (a === UNGROUPED_SERIES_KEY) return 1;
+      if (b === UNGROUPED_SERIES_KEY) return -1;
+      return a.localeCompare(b, 'vi');
+    });
+  }, [effectiveDrafts, customSeriesList]);
+
+  const activeSeriesName =
+    selectedSeries && seriesNames.includes(selectedSeries)
+      ? selectedSeries
+      : (seriesNames[0] ?? '');
+
+  const activeSeriesVideos = useMemo(() => {
+    return effectiveDrafts
+      .filter(
+        (d) =>
+          !d.deleted &&
+          (d.seriesName || UNGROUPED_SERIES_KEY) === activeSeriesName,
+      )
+      .sort((a, b) => {
+        if (a.playlistPosition !== b.playlistPosition) {
+          return a.playlistPosition - b.playlistPosition;
+        }
+        return (a.episodeNumber ?? 99999) - (b.episodeNumber ?? 99999);
+      });
+  }, [effectiveDrafts, activeSeriesName]);
+
+  if (!open) return null;
+
+  const ensureDraftsInitialized = (
+    updater: (prev: DraftVideoItem[]) => DraftVideoItem[],
+  ) => {
+    setDrafts((prev) => {
+      const base = prev.length > 0 ? prev : buildInitialDrafts(facebookVideos);
+      return updater(base);
+    });
+  };
+
+  const activeCategory = activeSeriesVideos[0]?.category ?? '';
+  const activeThumbnail = activeSeriesVideos[0]?.thumbnailUrl ?? '';
+  const activeMergeWithYoutube =
+    activeSeriesVideos.length > 0 &&
+    activeSeriesVideos.every((v) => v.mergeWithYoutube);
+
+  const handleRenameActiveSeries = (nextName: string) => {
+    const trimmed = nextName.trim();
+    if (!trimmed || trimmed === activeSeriesName) return;
+    ensureDraftsInitialized((prev) =>
+      prev.map((d) =>
+        d.seriesName === activeSeriesName ? { ...d, seriesName: trimmed } : d,
+      ),
+    );
+    setCustomSeriesList((prev) =>
+      prev.map((n) => (n === activeSeriesName ? trimmed : n)),
+    );
+    setSelectedSeries(trimmed);
+  };
+
+  const handleSeriesCategoryChange = (nextCat: string) => {
+    ensureDraftsInitialized((prev) =>
+      prev.map((d) =>
+        d.seriesName === activeSeriesName ? { ...d, category: nextCat } : d,
+      ),
+    );
+  };
+
+  const handleSeriesThumbnailChange = (nextThumb: string) => {
+    ensureDraftsInitialized((prev) =>
+      prev.map((d) =>
+        d.seriesName === activeSeriesName
+          ? { ...d, thumbnailUrl: nextThumb }
+          : d,
+      ),
+    );
+  };
+
+  const handleSeriesMergeToggle = (checked: boolean) => {
+    ensureDraftsInitialized((prev) =>
+      prev.map((d) =>
+        d.seriesName === activeSeriesName
+          ? { ...d, mergeWithYoutube: checked }
+          : d,
+      ),
+    );
+  };
+
+  const handleAutoNumberEpisodes = () => {
+    const orderedIds = activeSeriesVideos.map((v) => v.videoId);
+    ensureDraftsInitialized((prev) =>
+      prev.map((d) => {
+        const idx = orderedIds.indexOf(d.videoId);
+        if (idx === -1) return d;
+        return {
+          ...d,
+          episodeNumber: idx + 1,
+          playlistPosition: idx + 1,
+        };
+      }),
+    );
+    toast.success(`Đã đánh số tự động Tập 1 → Tập ${orderedIds.length}`);
+  };
+
+  const handleMoveEpisode = (videoId: string, direction: 'up' | 'down') => {
+    const list = [...activeSeriesVideos];
+    const idx = list.findIndex((v) => v.videoId === videoId);
+    const targetIdx = direction === 'up' ? idx - 1 : idx + 1;
+    if (idx < 0 || targetIdx < 0 || targetIdx >= list.length) return;
+
+    [list[idx], list[targetIdx]] = [list[targetIdx], list[idx]];
+    const posMap = new Map(list.map((v, i) => [v.videoId, i + 1]));
+
+    ensureDraftsInitialized((prev) =>
+      prev.map((d) => {
+        const nextPos = posMap.get(d.videoId);
+        return nextPos !== undefined ? { ...d, playlistPosition: nextPos } : d;
+      }),
+    );
+  };
+
+  const handleEpisodeNumberChange = (videoId: string, rawVal: string) => {
+    const num = Number(rawVal);
+    const parsed =
+      rawVal.trim() !== '' && Number.isFinite(num) && num > 0
+        ? Math.floor(num)
+        : null;
+    ensureDraftsInitialized((prev) =>
+      prev.map((d) =>
+        d.videoId === videoId
+          ? {
+              ...d,
+              episodeNumber: parsed,
+              playlistPosition: parsed ?? d.playlistPosition,
+            }
+          : d,
+      ),
+    );
+  };
+
+  const handleMoveVideoToSeries = (videoId: string, targetSeries: string) => {
+    ensureDraftsInitialized((prev) =>
+      prev.map((d) =>
+        d.videoId === videoId ? { ...d, seriesName: targetSeries } : d,
+      ),
+    );
+  };
+
+  const handleDeleteVideo = (videoId: string) => {
+    ensureDraftsInitialized((prev) =>
+      prev.map((d) => (d.videoId === videoId ? { ...d, deleted: true } : d)),
+    );
+  };
+
+  const handleCreateNewSeries = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newSeriesName.trim();
+    if (!trimmed) return;
+    setCustomSeriesList((prev) =>
+      prev.includes(trimmed) ? prev : [...prev, trimmed],
+    );
+    setSelectedSeries(trimmed);
+    setNewSeriesName('');
+    setNewSeriesCategory('');
+    setNewSeriesThumb('');
+    setIsCreatingNew(false);
+    toast.success(`Đã tạo bộ phim "${trimmed}" — bạn có thể chuyển tập vào bộ này.`);
+  };
+
+  const handleSaveAll = async () => {
+    if (isSaving) return;
+    setIsSaving(true);
+    try {
+      const updates = effectiveDrafts.map((d) => ({
+        videoId: d.videoId,
+        seriesName:
+          d.seriesName === UNGROUPED_SERIES_KEY ? null : d.seriesName.trim(),
+        episodeNumber: d.episodeNumber,
+        playlistPosition: d.playlistPosition,
+        category: d.category || null,
+        thumbnailUrl: d.thumbnailUrl || null,
+        mergeWithYoutube: d.mergeWithYoutube,
+        delete: d.deleted,
+      }));
+
+      const res = await fetch('/api/videos/facebook-organize', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ updates }),
+      });
+
+      const payload = (await res.json().catch(() => ({}))) as {
+        updatedCount?: number;
+        deletedCount?: number;
+        warning?: string | null;
+        channels?: ChannelWithSelection[];
+        videos?: CinemaVideoItem[];
+        error?: string;
+      };
+
+      if (!res.ok) {
+        toast.error(payload.error || 'Không thể lưu thay đổi.');
+        return;
+      }
+
+      onSaved({ channels: payload.channels, videos: payload.videos });
+      setDrafts([]);
+      if (payload.warning) {
+        toast.warning(payload.warning);
+      } else {
+        toast.success(
+          `Đã lưu cấu trúc bộ & tập (${payload.updatedCount ?? 0} cập nhật${
+            payload.deletedCount ? `, ${payload.deletedCount} đã xóa` : ''
+          })!`,
+        );
+      }
+      onClose();
+    } catch {
+      toast.error('Lỗi kết nối khi lưu phân tập Facebook.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Quản lý Bộ và Tập phim Facebook"
+      className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-5"
+    >
+      <div
+        onClick={onClose}
+        className="absolute inset-0 bg-black/65 backdrop-blur-sm"
+      />
+
+      <div className="relative z-10 flex h-[86dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-2xl">
+        {/* Header 1 dòng gọn gàng */}
+        <header className="flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-5 py-3.5">
+          <div className="flex items-center gap-2.5">
+            <div className="flex size-8 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent-primary)]">
+              <Tv2 className="size-4" />
+            </div>
+            <div>
+              <h2 className="text-sm font-semibold text-[var(--text-primary)]">
+                Quản lý Bộ &amp; Tập — Kho Phim FB
+              </h2>
+              <p className="text-[11px] text-[var(--text-secondary)]">
+                Tạo bộ phim, đánh số tập, đổi thứ tự hoặc nối tập vào bộ YouTube trùng tên
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              onClick={() => void handleSaveAll()}
+              disabled={isSaving || effectiveDrafts.length === 0}
+              className="h-9 rounded-xl bg-[var(--accent-primary)] px-4 text-xs font-semibold text-[var(--accent-foreground)] cursor-pointer"
+            >
+              {isSaving ? (
+                <Loader2 className="mr-1.5 size-3.5 animate-spin" />
+              ) : (
+                <Save className="mr-1.5 size-3.5" />
+              )}
+              <span>{isSaving ? 'Đang lưu...' : 'Lưu thay đổi'}</span>
+            </Button>
+
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Đóng quản lý bộ phim FB"
+              className="flex size-9 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] cursor-pointer"
+            >
+              <X className="size-4" />
+            </button>
+          </div>
+        </header>
+
+        {/* Thân 2 cột: Trái (Danh sách Bộ phim FB) | Phải (Cấu hình Bộ & Danh sách Tập) */}
+        <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-12">
+          {/* CỘT TRÁI: Danh sách Bộ phim FB */}
+          <aside className="flex min-h-0 flex-col border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/40 p-3.5 md:col-span-4 md:border-b-0 md:border-r">
+            <div className="mb-2.5 flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-[var(--text-primary)]">
+                Danh sách bộ ({seriesNames.length})
+              </span>
+              <button
+                type="button"
+                onClick={() => setIsCreatingNew((prev) => !prev)}
+                className="inline-flex h-7 items-center gap-1 rounded-lg border border-dashed border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)] cursor-pointer"
+              >
+                <FolderPlus className="size-3.5" />
+                <span>Tạo bộ mới</span>
+              </button>
+            </div>
+
+            {isCreatingNew && (
+              <form
+                onSubmit={handleCreateNewSeries}
+                className="mb-3 flex flex-col gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5"
+              >
+                <Input
+                  value={newSeriesName}
+                  onChange={(e) => setNewSeriesName(e.target.value)}
+                  placeholder="Tên bộ phim mới..."
+                  autoFocus
+                  className="h-8 rounded-lg border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs"
+                />
+                <select
+                  value={newSeriesCategory}
+                  onChange={(e) => setNewSeriesCategory(e.target.value)}
+                  className="h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-xs text-[var(--text-primary)] outline-none"
+                >
+                  <option value="">Chọn thể loại (tùy chọn)</option>
+                  {userCategories.map((c) => (
+                    <option key={c.id || c.name} value={c.name}>
+                      {c.name}
+                    </option>
+                  ))}
+                </select>
+                <Input
+                  value={newSeriesThumb}
+                  onChange={(e) => setNewSeriesThumb(e.target.value)}
+                  placeholder="URL ảnh bìa (tùy chọn)..."
+                  className="h-8 rounded-lg border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs"
+                />
+                <div className="flex justify-end gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setIsCreatingNew(false)}
+                    className="h-7 rounded-lg px-2 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    Hủy
+                  </button>
+                  <Button
+                    type="submit"
+                    disabled={!newSeriesName.trim()}
+                    className="h-7 rounded-lg bg-[var(--accent-primary)] px-2.5 text-xs font-medium text-[var(--accent-foreground)] cursor-pointer"
+                  >
+                    <Plus className="mr-1 size-3" />
+                    <span>Tạo</span>
+                  </Button>
+                </div>
+              </form>
+            )}
+
+            <div className="flex flex-1 flex-col gap-1.5 overflow-y-auto pr-0.5">
+              {seriesNames.length === 0 ? (
+                <p className="py-8 text-center text-xs text-[var(--text-secondary)]">
+                  Chưa có video Facebook nào. Hãy bấm &ldquo;+ Nhập Link FB&rdquo; trước.
+                </p>
+              ) : (
+                seriesNames.map((name) => {
+                  const count = effectiveDrafts.filter(
+                    (d) =>
+                      !d.deleted &&
+                      (d.seriesName || UNGROUPED_SERIES_KEY) === name,
+                  ).length;
+                  const isMerged = effectiveDrafts.some(
+                    (d) =>
+                      !d.deleted &&
+                      (d.seriesName || UNGROUPED_SERIES_KEY) === name &&
+                      d.mergeWithYoutube,
+                  );
+                  const active = name === activeSeriesName;
+
+                  return (
+                    <button
+                      key={name}
+                      type="button"
+                      onClick={() => setSelectedSeries(name)}
+                      className={`flex items-center justify-between gap-2 rounded-xl border px-3 py-2.5 text-left transition-colors cursor-pointer ${
+                        active
+                          ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--text-primary)]'
+                          : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-xs font-semibold text-[var(--text-primary)]">
+                          {name}
+                        </p>
+                        <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)]">
+                          <span>{count} tập</span>
+                          {isMerged && (
+                            <span className="inline-flex items-center gap-0.5 rounded bg-emerald-500/15 px-1.5 py-0.2 text-[10px] font-medium text-emerald-500">
+                              <Link2 className="size-2.5" />
+                              Nối YT
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })
+              )}
+            </div>
+          </aside>
+
+          {/* CỘT PHẢI: Chỉnh sửa thông tin Bộ & Phân tập */}
+          <div className="flex min-h-0 flex-1 flex-col p-4 md:col-span-8">
+            {!activeSeriesName ? (
+              <div className="flex flex-1 flex-col items-center justify-center text-center">
+                <Tv2 className="size-8 text-[var(--text-secondary)]" />
+                <p className="mt-2 text-sm font-medium text-[var(--text-primary)]">
+                  Chọn một bộ phim bên trái để phân tập
+                </p>
+              </div>
+            ) : (
+              <>
+                {/* Khối thông tin Bộ phim */}
+                <div className="mb-3.5 grid grid-cols-1 gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 sm:grid-cols-12">
+                  <div className="sm:col-span-5">
+                    <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+                      Tên bộ phim
+                    </label>
+                    <Input
+                      key={activeSeriesName}
+                      defaultValue={
+                        activeSeriesName === UNGROUPED_SERIES_KEY
+                          ? ''
+                          : activeSeriesName
+                      }
+                      placeholder="Nhập tên bộ phim..."
+                      onBlur={(e) => handleRenameActiveSeries(e.target.value)}
+                      className="h-8 rounded-lg border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-primary)]"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-3">
+                    <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+                      Thể loại
+                    </label>
+                    <select
+                      value={activeCategory}
+                      onChange={(e) =>
+                        handleSeriesCategoryChange(e.target.value)
+                      }
+                      className="h-8 w-full rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs text-[var(--text-primary)] outline-none"
+                    >
+                      <option value="">Chưa phân loại</option>
+                      {userCategories.map((c) => (
+                        <option key={c.id || c.name} value={c.name}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="sm:col-span-4">
+                    <label className="mb-1 flex items-center gap-1 text-[11px] font-medium text-[var(--text-secondary)]">
+                      <ImageIcon className="size-3" />
+                      <span>URL ảnh bìa (tùy chọn)</span>
+                    </label>
+                    <Input
+                      value={activeThumbnail}
+                      onChange={(e) =>
+                        handleSeriesThumbnailChange(e.target.value)
+                      }
+                      placeholder="https://..."
+                      className="h-8 rounded-lg border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-primary)]"
+                    />
+                  </div>
+
+                  {/* Công tắc Nối tập vào bộ YouTube trùng tên + Nút Tự đánh số 1 -> N */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2.5 sm:col-span-12">
+                    <label className="flex items-center gap-2 text-xs font-medium text-[var(--text-primary)] cursor-pointer">
+                      <Switch
+                        checked={activeMergeWithYoutube}
+                        onCheckedChange={handleSeriesMergeToggle}
+                        aria-label="Nối tập vào bộ YouTube trùng tên"
+                      />
+                      <span>Nối tập vào bộ YouTube trùng tên</span>
+                    </label>
+
+                    <button
+                      type="button"
+                      disabled={activeSeriesVideos.length === 0}
+                      onClick={handleAutoNumberEpisodes}
+                      className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--accent-primary)]/45 bg-[var(--accent-soft)] px-2.5 text-xs font-semibold text-[var(--accent-primary)] hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                    >
+                      <ListOrdered className="size-3.5" />
+                      <span>Tự đánh số 1 → N</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Danh sách tập trong bộ */}
+                <div className="flex flex-1 flex-col gap-2 overflow-y-auto pr-0.5">
+                  {activeSeriesVideos.length === 0 ? (
+                    <div className="flex flex-1 flex-col items-center justify-center rounded-xl border border-dashed border-[var(--border-subtle)] bg-[var(--bg-canvas)]/50 p-6 text-center">
+                      <p className="text-xs text-[var(--text-secondary)]">
+                        Bộ phim này chưa có tập nào. Hãy chọn video ở bộ khác và
+                        dùng dropdown &ldquo;Chuyển sang bộ khác...&rdquo; để gom vào đây.
+                      </p>
+                    </div>
+                  ) : (
+                    activeSeriesVideos.map((ep, idx) => (
+                      <div
+                        key={ep.videoId}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2"
+                      >
+                        {/* Ô nhập số tập trực tiếp */}
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-[11px] font-medium text-[var(--text-secondary)]">
+                            Tập
+                          </span>
+                          <input
+                            type="number"
+                            min={1}
+                            value={ep.episodeNumber ?? ''}
+                            onChange={(e) =>
+                              handleEpisodeNumberChange(
+                                ep.videoId,
+                                e.target.value,
+                              )
+                            }
+                            placeholder={`${idx + 1}`}
+                            aria-label={`Số tập của ${ep.title}`}
+                            className="h-7 w-14 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-center text-xs font-semibold tabular-nums text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
+                          />
+                        </div>
+
+                        {/* Tiêu đề tập */}
+                        <p
+                          title={ep.title}
+                          className="min-w-[140px] flex-1 truncate text-xs font-medium text-[var(--text-primary)]"
+                        >
+                          {ep.title}
+                        </p>
+
+                        {/* Chuyển sang bộ khác + Mũi tên Lên/Xuống + Xóa */}
+                        <div className="flex items-center gap-1">
+                          <select
+                            value={ep.seriesName}
+                            onChange={(e) =>
+                              handleMoveVideoToSeries(
+                                ep.videoId,
+                                e.target.value,
+                              )
+                            }
+                            aria-label="Chuyển sang bộ khác"
+                            className="h-7 max-w-[140px] truncate rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-[11px] text-[var(--text-secondary)] outline-none"
+                          >
+                            {seriesNames.map((sName) => (
+                              <option key={sName} value={sName}>
+                                {sName}
+                              </option>
+                            ))}
+                          </select>
+
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => handleMoveEpisode(ep.videoId, 'up')}
+                            title="Di chuyển lên"
+                            aria-label="Di chuyển tập lên"
+                            className="flex size-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-35 cursor-pointer"
+                          >
+                            <ArrowUp className="size-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === activeSeriesVideos.length - 1}
+                            onClick={() =>
+                              handleMoveEpisode(ep.videoId, 'down')
+                            }
+                            title="Di chuyển xuống"
+                            aria-label="Di chuyển tập xuống"
+                            className="flex size-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] disabled:opacity-35 cursor-pointer"
+                          >
+                            <ArrowDown className="size-3.5" />
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteVideo(ep.videoId)}
+                            title="Xóa tập này khỏi Kho Phim FB"
+                            aria-label="Xóa tập"
+                            className="flex size-7 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:border-rose-500/40 hover:bg-rose-500/15 hover:text-rose-400 cursor-pointer"
+                          >
+                            <Trash2 className="size-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

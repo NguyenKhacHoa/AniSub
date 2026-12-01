@@ -82,6 +82,7 @@ interface RawVideoRow {
   source_platform?: 'youtube' | 'facebook' | null;
   external_url?: string | null;
   imported_by_user_id?: string | null;
+  merge_with_youtube?: boolean | null;
   created_at: string;
 }
 
@@ -117,6 +118,7 @@ const DESIRED_VIDEO_COLUMNS = [
   'source_platform',
   'external_url',
   'imported_by_user_id',
+  'merge_with_youtube',
   'created_at',
 ] as const;
 
@@ -488,15 +490,40 @@ export async function loadWorkspaceDataForUser(
   // Two-Stage Fast Hydration:
   // - Khi truyền `options.initialLimit` (90): chỉ lấy 90 video mới nhất để First Paint < 200ms
   // - Khi không giới hạn (Giai đoạn 2 chạy ngầm): lấy 100% kho 6.000+ video qua vòng lặp `.range(from, from + 999)`
+  const fetchUserFacebookVideos = async (): Promise<RawVideoRow[]> => {
+    if (missingVideoColumnsCache.has('imported_by_user_id')) return [];
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const res = await admin
+        .from('videos')
+        .select(buildAvailableVideoSelect())
+        .eq('imported_by_user_id', userId)
+        .order('published_at', { ascending: false })
+        .limit(1000);
+      if (!res.error) {
+        return (res.data ?? []) as unknown as RawVideoRow[];
+      }
+      const missingCol = extractMissingColumn(res.error.message);
+      if (missingCol && !missingVideoColumnsCache.has(missingCol)) {
+        missingVideoColumnsCache.add(missingCol);
+        if (missingCol === 'imported_by_user_id') return [];
+        continue;
+      }
+      return [];
+    }
+    return [];
+  };
+
   const [
     selectedVideosResult,
     globalTheatricalVideos,
+    userFacebookVideos,
     progressRes,
     seriesStatusRes,
     watchLaterRes,
   ] = await Promise.all([
     fetchAllSelectedVideos(admin, selectedChannelIds, options?.initialLimit),
     fetchGlobalTheatricalVideos(admin),
+    fetchUserFacebookVideos(),
     admin
       .from('watch_progress')
       .select('video_id, progress_seconds, is_completed, last_watched_at')
@@ -534,10 +561,15 @@ export async function loadWorkspaceDataForUser(
       ? watchLaterRes.data.map((r) => r.video_id)
       : [];
 
-  // Hợp nhất không trùng lặp giữa video thuộc kênh đã chọn và kho Phim Chiếu Rạp đã xác minh
+  // Hợp nhất không trùng lặp giữa video thuộc kênh đã chọn, Kho Phim FB của user và kho Phim Chiếu Rạp đã xác minh
   const videoById = new Map<string, RawVideoRow>();
   for (const v of selectedVideos) {
     videoById.set(v.video_id, v);
+  }
+  for (const v of userFacebookVideos) {
+    if (!videoById.has(v.video_id)) {
+      videoById.set(v.video_id, v);
+    }
   }
   for (const v of globalTheatricalVideos) {
     if (!videoById.has(v.video_id)) {
@@ -664,6 +696,7 @@ export async function loadWorkspaceDataForUser(
         source_platform: v.source_platform === 'facebook' ? 'facebook' : 'youtube',
         external_url: v.external_url ?? null,
         imported_by_user_id: v.imported_by_user_id ?? null,
+        merge_with_youtube: v.merge_with_youtube === true,
         detected_genre: resolvedGenre,
         channel_title: channel?.title ?? v.channel_id,
         progress_seconds: progress?.progress_seconds ?? 0,
