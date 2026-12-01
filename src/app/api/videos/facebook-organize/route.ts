@@ -158,6 +158,7 @@ export async function POST() {
       title: nextTitle,
       series_name: r.unifiedSeries,
       episode_number: r.epNum,
+      episode_label: r.epLabel || `Tập ${r.epNum}`,
       playlist_position: r.epNum,
       thumbnail_url: nextThumb,
       video_type: 'episode',
@@ -194,6 +195,7 @@ export interface FacebookOrganizeUpdateItem {
   title?: string;
   seriesName?: string | null;
   episodeNumber?: number | null;
+  episodeLabel?: string | null;
   playlistPosition?: number | null;
   category?: string | null;
   thumbnailUrl?: string | null;
@@ -304,6 +306,9 @@ export async function PATCH(request: Request) {
         rawPayload.episode_number !== null || rawPayload.series_name
           ? 'episode'
           : 'full_movie';
+    }
+    if (item.episodeLabel !== undefined) {
+      rawPayload.episode_label = item.episodeLabel?.trim() || null;
     }
     if (item.playlistPosition !== undefined) {
       rawPayload.playlist_position =

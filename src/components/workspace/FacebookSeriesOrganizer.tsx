@@ -15,11 +15,13 @@ import {
   ImageIcon,
   Link2,
   RefreshCw,
+  GitMerge,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
+import { parseEpisodeInfo } from '@/lib/series-parser';
 import type {
   ChannelWithSelection,
   CinemaVideoItem,
@@ -43,6 +45,7 @@ interface DraftVideoItem {
   title: string;
   seriesName: string;
   episodeNumber: number | null;
+  episodeLabel: string;
   playlistPosition: number;
   category: string;
   thumbnailUrl: string;
@@ -63,6 +66,8 @@ export function FacebookSeriesOrganizer({
   const [customSeriesList, setCustomSeriesList] = useState<string[]>([]);
   const [selectedSeries, setSelectedSeries] = useState<string>('');
   const [isCreatingNew, setIsCreatingNew] = useState(false);
+  const [isMergingSeries, setIsMergingSeries] = useState(false);
+  const [mergeTargetSeries, setMergeTargetSeries] = useState('');
   const [newSeriesName, setNewSeriesName] = useState('');
   const [newSeriesCategory, setNewSeriesCategory] = useState('');
   const [newSeriesThumb, setNewSeriesThumb] = useState('');
@@ -79,17 +84,25 @@ export function FacebookSeriesOrganizer({
         new Date(a.published_at).getTime() - new Date(b.published_at).getTime()
       );
     });
-    return sorted.map((v, idx) => ({
-      videoId: v.video_id,
-      title: v.title,
-      seriesName: v.series_name?.trim() || UNGROUPED_SERIES_KEY,
-      episodeNumber: v.episode_number,
-      playlistPosition: v.playlist_position ?? idx + 1,
-      category: v.detected_genre?.trim() || '',
-      thumbnailUrl: v.thumbnail_url?.trim() || '',
-      mergeWithYoutube: v.merge_with_youtube === true,
-      deleted: false,
-    }));
+    return sorted.map((v, idx) => {
+      const parsedEp = parseEpisodeInfo(v.title, v.episode_number);
+      const savedLabel =
+        v.episode_label?.trim() ||
+        (parsedEp.hasExplicitMarker ? parsedEp.episodeLabel : '') ||
+        `Tập ${v.episode_number ?? idx + 1}`;
+      return {
+        videoId: v.video_id,
+        title: v.title,
+        seriesName: v.series_name?.trim() || UNGROUPED_SERIES_KEY,
+        episodeNumber: v.episode_number,
+        episodeLabel: savedLabel,
+        playlistPosition: v.playlist_position ?? idx + 1,
+        category: v.detected_genre?.trim() || '',
+        thumbnailUrl: v.thumbnail_url?.trim() || '',
+        mergeWithYoutube: v.merge_with_youtube === true,
+        deleted: false,
+      };
+    });
   };
 
   useEffect(() => {
@@ -236,6 +249,31 @@ export function FacebookSeriesOrganizer({
     );
   };
 
+  const handleEpisodeLabelChange = (videoId: string, nextLabel: string) => {
+    ensureDraftsInitialized((prev) =>
+      prev.map((d) =>
+        d.videoId === videoId ? { ...d, episodeLabel: nextLabel } : d,
+      ),
+    );
+  };
+
+  const handleMergeActiveSeriesInto = (targetSeries: string) => {
+    const trimmed = targetSeries.trim();
+    if (!trimmed || trimmed === activeSeriesName) return;
+    ensureDraftsInitialized((prev) =>
+      prev.map((d) =>
+        d.seriesName === activeSeriesName ? { ...d, seriesName: trimmed } : d,
+      ),
+    );
+    setCustomSeriesList((prev) => prev.filter((n) => n !== activeSeriesName));
+    setSelectedSeries(trimmed);
+    setIsMergingSeries(false);
+    setMergeTargetSeries('');
+    toast.success(
+      `Đã gộp "${activeSeriesName}" vào bộ "${trimmed}" — bấm "Lưu thay đổi" để áp dụng.`,
+    );
+  };
+
   const handleEpisodeNumberChange = (videoId: string, rawVal: string) => {
     const num = Number(rawVal);
     const parsed =
@@ -339,6 +377,7 @@ export function FacebookSeriesOrganizer({
         seriesName:
           d.seriesName === UNGROUPED_SERIES_KEY ? null : d.seriesName.trim(),
         episodeNumber: d.episodeNumber,
+        episodeLabel: d.episodeLabel.trim() || null,
         playlistPosition: d.playlistPosition,
         category: d.category || null,
         thumbnailUrl: d.thumbnailUrl || null,
@@ -495,19 +534,82 @@ export function FacebookSeriesOrganizer({
         <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-12">
           {/* CỘT TRÁI: Danh sách Bộ phim FB */}
           <aside className="flex min-h-0 flex-col border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/40 p-3.5 md:col-span-4 md:border-b-0 md:border-r">
-            <div className="mb-2.5 flex items-center justify-between gap-2">
+            <div className="mb-2.5 flex flex-wrap items-center justify-between gap-1.5">
               <span className="text-xs font-semibold text-[var(--text-primary)]">
                 Danh sách bộ ({seriesNames.length})
               </span>
-              <button
-                type="button"
-                onClick={() => setIsCreatingNew((prev) => !prev)}
-                className="inline-flex h-7 items-center gap-1 rounded-lg border border-dashed border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)] cursor-pointer"
-              >
-                <FolderPlus className="size-3.5" />
-                <span>Tạo bộ mới</span>
-              </button>
+              <div className="flex items-center gap-1">
+                {seriesNames.length >= 2 && activeSeriesName && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsCreatingNew(false);
+                      setIsMergingSeries((prev) => !prev);
+                    }}
+                    title={`Gộp bộ "${activeSeriesName}" vào một bộ phim khác`}
+                    className="inline-flex h-7 items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)] cursor-pointer"
+                  >
+                    <GitMerge className="size-3.5" />
+                    <span>Gộp bộ</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsMergingSeries(false);
+                    setIsCreatingNew((prev) => !prev);
+                  }}
+                  className="inline-flex h-7 items-center gap-1 rounded-lg border border-dashed border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--accent-primary)] hover:text-[var(--accent-primary)] cursor-pointer"
+                >
+                  <FolderPlus className="size-3.5" />
+                  <span>Tạo bộ</span>
+                </button>
+              </div>
             </div>
+
+            {isMergingSeries && seriesNames.length >= 2 && (
+              <div className="mb-3 flex flex-col gap-2 rounded-xl border border-[var(--accent-primary)]/40 bg-[var(--bg-surface)] p-2.5">
+                <p className="text-[11px] font-medium text-[var(--text-primary)]">
+                  Gộp <strong>{activeSeriesName}</strong> vào bộ:
+                </p>
+                <select
+                  value={mergeTargetSeries}
+                  onChange={(e) => setMergeTargetSeries(e.target.value)}
+                  className="h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-xs text-[var(--text-primary)] outline-none"
+                >
+                  <option value="">-- Chọn bộ phim đích --</option>
+                  {seriesNames
+                    .filter((n) => n !== activeSeriesName)
+                    .map((n) => (
+                      <option key={n} value={n}>
+                        {n}
+                      </option>
+                    ))}
+                </select>
+                <div className="flex justify-end gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsMergingSeries(false);
+                      setMergeTargetSeries('');
+                    }}
+                    className="h-7 rounded-lg px-2 text-xs text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                  >
+                    Hủy
+                  </button>
+                  <Button
+                    type="button"
+                    disabled={!mergeTargetSeries}
+                    onClick={() =>
+                      handleMergeActiveSeriesInto(mergeTargetSeries)
+                    }
+                    className="h-7 rounded-lg bg-[var(--accent-primary)] px-2.5 text-xs font-medium text-[var(--accent-foreground)] cursor-pointer"
+                  >
+                    Gộp ngay
+                  </Button>
+                </div>
+              </div>
+            )}
 
             {isCreatingNew && (
               <form
@@ -727,11 +829,22 @@ export function FacebookSeriesOrganizer({
                         key={ep.videoId}
                         className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2"
                       >
-                        {/* Ô nhập số tập trực tiếp */}
+                        {/* Ô text Nhãn hiển thị nguyên bản (Mùa 1 - 4, Tập 1 - 25...) + ô số STT sắp xếp */}
                         <div className="flex items-center gap-1.5">
-                          <span className="text-[11px] font-medium text-[var(--text-secondary)]">
-                            Tập
-                          </span>
+                          <input
+                            type="text"
+                            value={ep.episodeLabel}
+                            onChange={(e) =>
+                              handleEpisodeLabelChange(
+                                ep.videoId,
+                                e.target.value,
+                              )
+                            }
+                            placeholder={`Mùa ${idx + 1} / Tập ${idx + 1}`}
+                            aria-label={`Nhãn hiển thị của ${ep.title}`}
+                            title="Nhãn hiển thị nguyên bản (vd: Mùa 1 - 4, Mùa 5 - 8, Tập 1 - 25)"
+                            className="h-7 w-28 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-xs font-semibold text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
+                          />
                           <input
                             type="number"
                             min={1}
@@ -743,8 +856,9 @@ export function FacebookSeriesOrganizer({
                               )
                             }
                             placeholder={`${idx + 1}`}
-                            aria-label={`Số tập của ${ep.title}`}
-                            className="h-7 w-14 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-2 text-center text-xs font-semibold tabular-nums text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
+                            aria-label={`Số thứ tự sắp xếp của ${ep.title}`}
+                            title="Số thứ tự để sắp xếp tăng dần"
+                            className="h-7 w-12 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-1.5 text-center text-xs tabular-nums text-[var(--text-secondary)] outline-none focus:border-[var(--accent-primary)] focus:text-[var(--text-primary)]"
                           />
                         </div>
 

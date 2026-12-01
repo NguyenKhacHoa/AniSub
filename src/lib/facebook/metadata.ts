@@ -273,7 +273,9 @@ export async function refineFacebookBatchWithGemini(
 }
 
 /**
- * Helper chuẩn hóa nhanh bằng Regex cho từng video Facebook (không tốn AI khi tiêu đề đã rõ).
+ * Helper chuẩn hóa nhanh bằng Regex cho từng video Facebook (ưu tiên dữ liệu OG vừa scan trực tiếp từ link,
+ * chỉ dùng userPrefix làm fallback khi Facebook ẩn caption hoặc thiếu thông tin).
+ * Giữ nguyên nguyên văn nhãn mùa/tập ("Mùa 1 - 4", "Mùa 5 - 8", "Tập 1 - 25") — tuyệt đối không đổi "Mùa" thành "Tập".
  */
 export function parseFacebookItemByRegex(params: {
   userPrefix: string;
@@ -285,13 +287,26 @@ export function parseFacebookItemByRegex(params: {
   episodeLabel: string;
   episodeNumber: number | null;
 } {
-  const combinedForEp = `${params.userPrefix} ${params.ogTitle ?? ''} ${params.ogDescription ?? ''}`.trim();
-  const epInfo = parseEpisodeInfo(combinedForEp, null);
+  // Ưu tiên 1: Bóc nhãn mùa/tập nguyên văn từ dữ liệu OG vừa scan từ Facebook (`ogDescription` + `ogTitle`)
+  const ogCombined = `${params.ogDescription ?? ''} ${params.ogTitle ?? ''}`.trim();
+  const epFromOg = ogCombined ? parseEpisodeInfo(ogCombined, null) : null;
+  // Fallback: chỉ lấy từ userPrefix nếu OG không có nhãn mùa/tập
+  const epFromPrefix = params.userPrefix
+    ? parseEpisodeInfo(params.userPrefix, null)
+    : null;
+  const epInfo = epFromOg?.hasExplicitMarker
+    ? epFromOg
+    : epFromPrefix?.hasExplicitMarker
+      ? epFromPrefix
+      : epFromOg ?? epFromPrefix;
 
-  // Ưu tiên tên phim sạch trích từ ogDescription -> ogTitle -> userPrefix -> fallbackSeriesTitle
+  // Ưu tiên tên phim gốc trích từ OG (`ogDescription` -> `ogTitle`) trước, rồi mới tới userPrefix fallback
+  const descFirstLine = params.ogDescription
+    ? params.ogDescription.split(/\r?\n/)[0] ?? ''
+    : '';
   const candidates = [
     params.fallbackSeriesTitle?.trim() || '',
-    params.ogDescription ? cleanSeriesTitleFromMetadata(params.ogDescription.split(/\r?\n/)[0] ?? '') : '',
+    descFirstLine ? cleanSeriesTitleFromMetadata(descFirstLine) : '',
     params.ogTitle ? cleanSeriesTitleFromMetadata(params.ogTitle) : '',
     params.userPrefix ? cleanSeriesTitleFromMetadata(params.userPrefix) : '',
   ];
@@ -303,7 +318,9 @@ export function parseFacebookItemByRegex(params: {
 
   return {
     seriesTitle,
-    episodeLabel: epInfo.hasExplicitMarker ? epInfo.episodeLabel : '',
-    episodeNumber: epInfo.episodeStart ?? (epInfo.episodeSortNumber > 0 ? epInfo.episodeSortNumber : null),
+    episodeLabel: epInfo?.hasExplicitMarker ? epInfo.episodeLabel : '',
+    episodeNumber:
+      epInfo?.episodeStart ??
+      (epInfo && epInfo.episodeSortNumber > 0 ? epInfo.episodeSortNumber : null),
   };
 }

@@ -63,6 +63,7 @@ interface RawVideoRow {
   detected_genre: CinemaVideoItem['detected_genre'];
   series_name: string | null;
   episode_number: number | null;
+  episode_label?: string | null;
   ai_summary?: string | null;
   is_manual_tag?: boolean;
   is_theatrical_movie?: boolean | null;
@@ -100,6 +101,7 @@ const DESIRED_VIDEO_COLUMNS = [
   'detected_genre',
   'series_name',
   'episode_number',
+  'episode_label',
   'is_manual_tag',
   'is_theatrical_movie',
   'theatrical_release_year',
@@ -697,6 +699,7 @@ export async function loadWorkspaceDataForUser(
         external_url: v.external_url ?? null,
         imported_by_user_id: v.imported_by_user_id ?? null,
         merge_with_youtube: v.merge_with_youtube === true,
+        episode_label: v.episode_label ?? null,
         detected_genre: resolvedGenre,
         channel_title: channel?.title ?? v.channel_id,
         progress_seconds: progress?.progress_seconds ?? 0,

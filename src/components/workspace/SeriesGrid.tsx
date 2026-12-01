@@ -24,7 +24,10 @@ import {
   type CinemaVideoItem,
   type SortOption,
 } from '@/types/workspace';
-import type { SeriesGroup } from '@/lib/series-parser';
+import {
+  formatSeriesRangeBadge,
+  type SeriesGroup,
+} from '@/lib/series-parser';
 import type { UserSeriesStatus } from '@/types/database';
 
 const PROGRESSIVE_WINDOW_STEP = 30;
@@ -187,10 +190,10 @@ const SeriesCard = React.memo(function SeriesCard({
             </button>
           )}
 
-          {/* Badge góc phải dưới: Tập 1–N */}
+          {/* Badge góc phải dưới: hiển thị đúng loại nhãn nguyên bản (Mùa 1–10 / Phần 1–N / Tập 1–N) */}
           <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 rounded-md bg-black/85 px-2 py-0.5 text-xs font-semibold tabular-nums text-white">
             <ListVideo className="size-3.5 shrink-0" />
-            <span>Tập 1–{series.totalEpisodes}</span>
+            <span>{formatSeriesRangeBadge(series)}</span>
           </span>
         </div>
 

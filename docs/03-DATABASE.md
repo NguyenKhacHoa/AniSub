@@ -141,7 +141,8 @@ CREATE TABLE public.videos (
   video_type TEXT DEFAULT 'episode', -- 'episode' (Tập mới) | 'full_movie' (Phim Full) | 'trailer' (Trailer/Khác)
   detected_genre TEXT, -- 'Phim AI' | 'HH2D'
   series_name TEXT, -- Tên bộ phim trích xuất từ tiêu đề (để gom nhóm các tập)
-  episode_number INTEGER, -- Số tập trích xuất được (nếu có)
+  episode_number INTEGER, -- Số thứ tự sắp xếp (ví dụ 1, 5, 9, 10)
+  episode_label TEXT, -- Nhãn hiển thị nguyên bản của mùa/phần/tập (ví dụ 'Mùa 1 - 4', 'Mùa 5 - 8', 'Tập 1 - 25')
   ai_summary TEXT, -- Cache tóm tắt nội dung từ Gemini
   insight_data JSONB, -- Cache phân tích đa nguồn AI Cinema Insight (thang 100, transcript, bình luận, storyContext)
   is_manual_tag BOOLEAN DEFAULT FALSE, -- TRUE = Người dùng chỉnh tay (AI bỏ qua khi quét lại)

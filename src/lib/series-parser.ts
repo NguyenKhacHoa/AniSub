@@ -246,8 +246,9 @@ export function parseEpisodeInfo(
 }
 
 /**
- * Làm sạch tên bộ phim gốc: loại bỏ toàn bộ tiền tố/hậu tố chỉ mùa, phần, tập, chất lượng
- * ("Mùa 1 - 4:", "Phần 2", "Tập 10-20", "Full", "Thuyết Minh", "Vietsub", "4K", dấu ":" / "|" ở đầu-cuối).
+ * Làm sạch tên bộ phim gốc: loại bỏ toàn bộ tag đầu câu ("[16+]", "[18+]", "[FULL]", "Mùa 10 |", "Tập 1 - 25 |"),
+ * tiền tố/hậu tố chỉ mùa, phần, tập, chất lượng ("Mùa 1 - 4", "Phần 2", "Tập 10-20", "Full", "Thuyết Minh", "Vietsub", "4K")
+ * và bỏ đoạn phụ đề mô tả dài phía sau dấu " - " / " – " nếu tên chính đã đủ rõ để mọi link cùng 1 bộ khớp đúng 1 key.
  */
 export function cleanSeriesTitleFromMetadata(rawTitle: string): string {
   let cleaned = rawTitle
@@ -255,7 +256,10 @@ export function cleanSeriesTitleFromMetadata(rawTitle: string): string {
     .replace(/#[^\s#]+/g, ' ')
     .replace(/https?:\/\/\S+/gi, ' ')
     .replace(/\[[^\]]*\]/g, ' ')
-    .replace(/\((?:vietsub|thuyết\s*minh|thuyet\s*minh|full|4k|hd|1080p|engsub|lồng\s*tiếng|mùa\s*\d+[^)]*|phần\s*\d+[^)]*|tập\s*\d+[^)]*)\)/gi, ' ');
+    .replace(
+      /\((?:16\+|18\+|vietsub|thuyết\s*minh|thuyet\s*minh|full|4k|hd|1080p|engsub|lồng\s*tiếng|mùa\s*\d+[^)]*|phần\s*\d+[^)]*|tập\s*\d+[^)]*)\)/gi,
+      ' ',
+    );
 
   // Nếu có phân cách "|" -> chọn đoạn giàu nội dung nhất không phải chỉ mùa/tập/chất lượng
   if (cleaned.includes('|')) {
@@ -275,6 +279,7 @@ export function cleanSeriesTitleFromMetadata(rawTitle: string): string {
     if (meaningful) cleaned = meaningful;
   }
 
+  // Loại bỏ các nhãn mùa/phần/tập và hậu tố chất lượng
   cleaned = cleaned
     .replace(
       /\b(?:mùa|mua|season|ss|phần|phan|tập|tap|ep|episode|chương|chuong)\s*\.?\s*\d{1,4}(?:\s*[-–~&+]\s*\d{1,4})?\b/gi,
@@ -288,7 +293,69 @@ export function cleanSeriesTitleFromMetadata(rawTitle: string): string {
     .replace(/\s{2,}/g, ' ')
     .trim();
 
-  return cleaned;
+  // Nếu còn phụ đề mô tả dài phía sau dấu " - " / " – " / " — " mà tên chính phía trước đã đủ rõ (>= 4 ký tự) -> cắt lấy tên chính
+  const dashSplit = cleaned.split(/\s+[-–—]\s+/);
+  if (dashSplit.length >= 2 && dashSplit[0].trim().length >= 4) {
+    cleaned = dashSplit[0].trim();
+  }
+
+  return cleaned.replace(/^[\s:|–—\-•.,/\\]+|[\s:|–—\-•.,/\\]+$/g, '').trim();
+}
+
+/**
+ * Tạo nhãn dải tổng hợp chuẩn cho SeriesCard theo đúng loại nhãn nguyên bản của bộ phim:
+ * - Bộ chia theo Mùa ("Mùa 1 - 4", "Mùa 5 - 8", "Mùa 9", "Mùa 10") -> "Mùa 1–10" (hoặc "4 mùa"), KHÔNG gắn chữ "Tập".
+ * - Bộ chia theo Phần -> "Phần 1–N".
+ * - Bộ chia theo Tập -> "Tập 1–N".
+ */
+export function formatSeriesRangeBadge(series: SeriesGroup): string {
+  const labels = series.episodes.map(
+    (ep) => ep.video.episode_label?.trim() || ep.episodeLabel || '',
+  );
+
+  const seasonNums: number[] = [];
+  const partNums: number[] = [];
+  const epNums: number[] = [];
+
+  for (const lb of labels) {
+    const sm = lb.match(/^(?:mùa|mua|season)\s*\.?\s*(\d{1,3})(?:\s*[-–~]\s*(\d{1,3}))?/i);
+    if (sm) {
+      seasonNums.push(Number.parseInt(sm[1], 10));
+      if (sm[2]) seasonNums.push(Number.parseInt(sm[2], 10));
+      continue;
+    }
+    const pm = lb.match(/^(?:phần|phan)\s*\.?\s*(\d{1,3})(?:\s*[-–~]\s*(\d{1,3}))?/i);
+    if (pm) {
+      partNums.push(Number.parseInt(pm[1], 10));
+      if (pm[2]) partNums.push(Number.parseInt(pm[2], 10));
+      continue;
+    }
+    const em = lb.match(/^(?:tập|tap|ep|episode)\s*\.?\s*(\d{1,4})(?:\s*[-–~]\s*(\d{1,4}))?/i);
+    if (em) {
+      epNums.push(Number.parseInt(em[1], 10));
+      if (em[2]) epNums.push(Number.parseInt(em[2], 10));
+    }
+  }
+
+  if (seasonNums.length > 0 && seasonNums.length >= partNums.length && seasonNums.length >= epNums.length) {
+    const minS = Math.min(...seasonNums);
+    const maxS = Math.max(...seasonNums);
+    return minS === maxS ? `Mùa ${minS}` : `Mùa ${minS}–${maxS}`;
+  }
+
+  if (partNums.length > 0 && partNums.length >= epNums.length) {
+    const minP = Math.min(...partNums);
+    const maxP = Math.max(...partNums);
+    return minP === maxP ? `Phần ${minP}` : `Phần ${minP}–${maxP}`;
+  }
+
+  if (epNums.length > 0) {
+    const minE = Math.min(...epNums);
+    const maxE = Math.max(...epNums);
+    return minE === maxE ? `Tập ${minE}` : `Tập ${minE}–${maxE}`;
+  }
+
+  return `Tập 1–${series.totalEpisodes}`;
 }
 
 /**
@@ -503,10 +570,12 @@ export function groupVideosIntoSeries(
     const isWatched = video.is_completed || progressRatio >= 0.9;
     const isInProgress = !isWatched && video.progress_seconds > 15;
 
-    const episodeLabel =
-      !parsed.hasExplicitMarker &&
-      video.youtube_playlist_id &&
-      typeof video.playlist_position === 'number'
+    const explicitSavedLabel = video.episode_label?.trim();
+    const episodeLabel = explicitSavedLabel
+      ? explicitSavedLabel
+      : !parsed.hasExplicitMarker &&
+          video.youtube_playlist_id &&
+          typeof video.playlist_position === 'number'
         ? `Video #${video.playlist_position + 1}`
         : parsed.episodeLabel;
 

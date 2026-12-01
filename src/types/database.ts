@@ -125,6 +125,7 @@ export type VideoRow = {
   detected_genre: GenreTag | null;
   series_name: string | null;
   episode_number: number | null;
+  episode_label?: string | null;
   ai_summary: string | null;
   insight_data?: Json | null;
   is_manual_tag?: boolean;

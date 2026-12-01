@@ -241,24 +241,18 @@ export async function POST(request: Request) {
     );
   }
 
-  // 3. Tự động bóc tách Open Graph Metadata (og:title, og:description, og:image, tên Fanpage) song song
+  // 3. BẮT BUỘC tự động scan từng URL Facebook độc lập bằng OpenGraph Crawler (`facebookexternalhit/1.1`)
+  // để lấy og:description, og:title, og:image và tên Fanpage trực tiếp từ bài đăng gốc (kể cả khi user chỉ dán link trần)
   const itemsList = Array.from(deduped.values());
   const enrichedItems = await Promise.all(
     itemsList.map(async (entry, idx) => {
-      const needsOgFetch =
-        !entry.bookmarkletThumb ||
-        !entry.bookmarkletAuthor ||
-        cleanSeriesTitleFromMetadata(entry.userPrefix).length < 3;
+      const og = await fetchFacebookOpenGraphMetadata(entry.canonicalUrl);
 
-      const og = needsOgFetch
-        ? await fetchFacebookOpenGraphMetadata(entry.canonicalUrl)
-        : null;
-
-      const finalUrl = og?.finalUrl || entry.canonicalUrl;
-      const thumbnailUrl = entry.bookmarkletThumb || og?.ogImage || null;
-      const authorName = entry.bookmarkletAuthor || og?.authorName || null;
-      const ogTitle = og?.ogTitle ?? null;
-      const ogDescription = og?.ogDescription ?? null;
+      const finalUrl = og.finalUrl || entry.canonicalUrl;
+      const thumbnailUrl = entry.bookmarkletThumb || og.ogImage || null;
+      const authorName = entry.bookmarkletAuthor || og.authorName || null;
+      const ogTitle = og.ogTitle ?? null;
+      const ogDescription = og.ogDescription ?? null;
 
       return {
         index: idx,
@@ -451,6 +445,9 @@ export async function POST(request: Request) {
           ? entry.userPrefix
           : `${entry.unifiedSeriesTitle} — Tập ${entry.episodeNumber ?? idx + 1}`;
 
+      const persistedLabel =
+        entry.episodeLabel || `Tập ${entry.episodeNumber ?? idx + 1}`;
+
       return {
         video_id: entry.videoId,
         channel_id: targetChannelId!,
@@ -465,6 +462,7 @@ export async function POST(request: Request) {
         detected_genre: matchedGenre || null,
         series_name: entry.unifiedSeriesTitle,
         episode_number: entry.episodeNumber ?? idx + 1,
+        episode_label: persistedLabel,
         playlist_position: entry.episodeNumber ?? idx + 1,
         youtube_playlist_id: matchedPlaylistId,
         is_manual_tag: Boolean(matchedGenre),
