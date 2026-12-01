@@ -3120,9 +3120,44 @@ export function UnifiedCinemaWorkspace({
         onClose={() => setIsFbOrganizerOpen(false)}
         facebookVideos={facebookVideos}
         userCategories={userCategories}
-        onSaved={({ channels: nextChannels, videos: nextVideos }) => {
+        onSaved={({
+          channels: nextChannels,
+          videos: nextVideos,
+          deletedIds,
+        }) => {
+          if (Array.isArray(deletedIds) && deletedIds.length > 0) {
+            const delSet = new Set(deletedIds);
+            setAllVideos((prev) => prev.filter((v) => !delSet.has(v.video_id)));
+            setWatchQueue((prev) =>
+              prev.filter((v) => !delSet.has(v.video_id)),
+            );
+            if (activeVideoId && delSet.has(activeVideoId)) {
+              setActiveVideoId(null);
+              setActiveSeriesKey(null);
+            }
+          }
           if (Array.isArray(nextChannels)) setChannels(nextChannels);
           if (Array.isArray(nextVideos)) setAllVideos(nextVideos);
+
+          // Đồng bộ 100% giữa Client & Server, xóa sạch cache router
+          router.refresh();
+          void fetch('/api/workspace', { cache: 'no-store' })
+            .then((r) => (r.ok ? r.json() : null))
+            .then(
+              (
+                ws: {
+                  channels?: ChannelWithSelection[];
+                  videos?: CinemaVideoItem[];
+                } | null,
+              ) => {
+                if (!ws) return;
+                if (Array.isArray(ws.channels)) setChannels(ws.channels);
+                if (Array.isArray(ws.videos)) setAllVideos(ws.videos);
+              },
+            )
+            .catch(() => {
+              // Silent fallback — state local đã cập nhật ngay lập tức
+            });
         }}
       />
 

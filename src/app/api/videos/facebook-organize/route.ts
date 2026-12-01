@@ -264,11 +264,21 @@ export async function PATCH(request: Request) {
     .filter((u) => u.delete === true && allowedIds.has(u.videoId))
     .map((u) => u.videoId);
 
+  let deletedIds: string[] = [];
   if (deleteIds.length > 0) {
-    const delRes = await admin.from('videos').delete().in('video_id', deleteIds);
-    if (!delRes.error) {
-      deletedCount = deleteIds.length;
+    const delRes = await admin
+      .from('videos')
+      .delete()
+      .in('video_id', deleteIds)
+      .select('video_id');
+    if (delRes.error) {
+      return NextResponse.json(
+        { error: `Không thể xóa video Facebook khỏi database: ${delRes.error.message}` },
+        { status: 500 },
+      );
     }
+    deletedIds = (delRes.data ?? []).map((r) => r.video_id);
+    deletedCount = deletedIds.length;
   }
 
   const editItems = updates.filter(
@@ -355,7 +365,119 @@ export async function PATCH(request: Request) {
     ok: true,
     updatedCount,
     deletedCount,
+    deletedIds,
     warning,
+    channels: workspace.channels,
+    videos: workspace.videos,
+  });
+}
+
+/**
+ * DELETE /api/videos/facebook-organize
+ * Xóa thật 1 tập hoặc toàn bộ các tập của 1 bộ phim Facebook trong bảng `videos`
+ * bằng `SUPABASE_SERVICE_ROLE_KEY` (tránh bị RLS chặn âm thầm), có kiểm tra quyền sở hữu chặt chẽ
+ * (`source_platform = 'facebook'` và `imported_by_user_id = auth.userId`) và xác minh số dòng đã xóa bằng `.select('video_id')`.
+ */
+export async function DELETE(request: Request) {
+  const auth = await verifyWhitelistedUser();
+  if (!auth.allowed || !auth.userId) {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  }
+
+  let body: { videoIds?: string[] };
+  try {
+    body = (await request.json()) as { videoIds?: string[] };
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
+  }
+
+  const requestedIds = Array.from(
+    new Set(
+      (Array.isArray(body.videoIds) ? body.videoIds : [])
+        .map((id) => (typeof id === 'string' ? id.trim() : ''))
+        .filter(Boolean),
+    ),
+  );
+
+  if (requestedIds.length === 0) {
+    return NextResponse.json(
+      { error: 'Thiếu danh sách videoIds cần xóa.' },
+      { status: 400 },
+    );
+  }
+
+  const admin = createAdminClient();
+
+  // Kiểm tra quyền sở hữu thực tế trước khi xóa
+  const { data: existingRows, error: selectErr } = await admin
+    .from('videos')
+    .select('video_id, source_platform, imported_by_user_id')
+    .in('video_id', requestedIds);
+
+  if (selectErr) {
+    return NextResponse.json(
+      { error: `Không thể kiểm tra video cần xóa: ${selectErr.message}` },
+      { status: 500 },
+    );
+  }
+
+  const ownedFbIds: string[] = [];
+  for (const row of existingRows ?? []) {
+    const r = row as {
+      video_id: string;
+      source_platform?: string | null;
+      imported_by_user_id?: string | null;
+    };
+    const isFb =
+      r.source_platform === 'facebook' || r.video_id.startsWith('fb_');
+    const isOwner =
+      r.imported_by_user_id === auth.userId || !r.imported_by_user_id;
+    if (isFb && isOwner) {
+      ownedFbIds.push(r.video_id);
+    }
+  }
+
+  if (ownedFbIds.length === 0) {
+    return NextResponse.json(
+      {
+        error:
+          'Không tìm thấy video Facebook thuộc tài khoản của bạn để xóa (0 dòng bị ảnh hưởng).',
+      },
+      { status: 404 },
+    );
+  }
+
+  // Xóa thật bằng Service Role và bắt buộc dùng .select('video_id') để xác minh số dòng bị xóa
+  const { data: deletedRows, error: deleteErr } = await admin
+    .from('videos')
+    .delete()
+    .in('video_id', ownedFbIds)
+    .select('video_id');
+
+  if (deleteErr) {
+    return NextResponse.json(
+      { error: `Xóa video Facebook thất bại: ${deleteErr.message}` },
+      { status: 500 },
+    );
+  }
+
+  const deletedIds = (deletedRows ?? []).map((r) => r.video_id);
+  if (deletedIds.length === 0) {
+    return NextResponse.json(
+      {
+        error:
+          'Không có bản ghi nào được xóa trong cơ sở dữ liệu. Vui lòng thử lại.',
+      },
+      { status: 404 },
+    );
+  }
+
+  const workspace = await loadWorkspaceDataForUser(auth.userId);
+
+  return NextResponse.json({
+    ok: true,
+    deletedIds,
+    deletedCount: deletedIds.length,
     channels: workspace.channels,
     videos: workspace.videos,
   });

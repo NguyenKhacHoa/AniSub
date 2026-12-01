@@ -34,6 +34,7 @@ interface FacebookSeriesOrganizerProps {
   onSaved: (payload: {
     channels?: ChannelWithSelection[];
     videos?: CinemaVideoItem[];
+    deletedIds?: string[];
   }) => void;
 }
 
@@ -262,10 +263,56 @@ export function FacebookSeriesOrganizer({
     );
   };
 
+  const handleDeleteVideosPermanently = async (
+    videoIds: string[],
+    label: string,
+  ) => {
+    if (videoIds.length === 0 || isSaving || isRescanning) return;
+    setIsSaving(true);
+    try {
+      const res = await fetch('/api/videos/facebook-organize', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ videoIds }),
+      });
+      const payload = (await res.json().catch(() => ({}))) as {
+        deletedIds?: string[];
+        deletedCount?: number;
+        channels?: ChannelWithSelection[];
+        videos?: CinemaVideoItem[];
+        error?: string;
+      };
+      if (!res.ok || !payload.deletedIds?.length) {
+        toast.error(payload.error || `Không thể xóa ${label}.`);
+        return;
+      }
+      const delSet = new Set(payload.deletedIds);
+      setDrafts((prev) => prev.filter((d) => !delSet.has(d.videoId)));
+      onSaved({
+        channels: payload.channels,
+        videos: payload.videos,
+        deletedIds: payload.deletedIds,
+      });
+      toast.success(`Đã xóa vĩnh viễn ${payload.deletedCount ?? payload.deletedIds.length} tập (${label}).`);
+    } catch {
+      toast.error('Lỗi kết nối khi xóa video Facebook.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
   const handleDeleteVideo = (videoId: string) => {
-    ensureDraftsInitialized((prev) =>
-      prev.map((d) => (d.videoId === videoId ? { ...d, deleted: true } : d)),
-    );
+    void handleDeleteVideosPermanently([videoId], '1 tập');
+  };
+
+  const handleDeleteActiveSeries = () => {
+    const ids = activeSeriesVideos.map((v) => v.videoId);
+    if (ids.length === 0) {
+      setCustomSeriesList((prev) => prev.filter((n) => n !== activeSeriesName));
+      setSelectedSeries('');
+      return;
+    }
+    void handleDeleteVideosPermanently(ids, `bộ "${activeSeriesName}"`);
   };
 
   const handleCreateNewSeries = (e: React.FormEvent) => {
@@ -640,15 +687,28 @@ export function FacebookSeriesOrganizer({
                       <span>Nối tập vào bộ YouTube trùng tên</span>
                     </label>
 
-                    <button
-                      type="button"
-                      disabled={activeSeriesVideos.length === 0}
-                      onClick={handleAutoNumberEpisodes}
-                      className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--accent-primary)]/45 bg-[var(--accent-soft)] px-2.5 text-xs font-semibold text-[var(--accent-primary)] hover:opacity-90 disabled:opacity-50 cursor-pointer"
-                    >
-                      <ListOrdered className="size-3.5" />
-                      <span>Tự đánh số 1 → N</span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={activeSeriesVideos.length === 0 || isSaving}
+                        onClick={handleAutoNumberEpisodes}
+                        className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-[var(--accent-primary)]/45 bg-[var(--accent-soft)] px-2.5 text-xs font-semibold text-[var(--accent-primary)] hover:opacity-90 disabled:opacity-50 cursor-pointer"
+                      >
+                        <ListOrdered className="size-3.5" />
+                        <span>Tự đánh số 1 → N</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isSaving || isRescanning}
+                        onClick={handleDeleteActiveSeries}
+                        title={`Xóa vĩnh viễn toàn bộ ${activeSeriesVideos.length} tập trong bộ "${activeSeriesName}"`}
+                        className="inline-flex h-7 items-center gap-1 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 text-xs font-semibold text-rose-500 dark:text-rose-400 hover:bg-rose-500/20 disabled:opacity-50 cursor-pointer"
+                      >
+                        <Trash2 className="size-3.5" />
+                        <span>Xóa cả bộ</span>
+                      </button>
+                    </div>
                   </div>
                 </div>
 
