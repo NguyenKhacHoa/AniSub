@@ -6,11 +6,20 @@ import {
   createBookmarkletToken,
   verifyBookmarkletToken,
 } from '@/lib/auth/bookmarklet-token';
-import { extractSeriesInfo, normalizeSeriesSlug } from '@/lib/series-parser';
+import {
+  cleanSeriesTitleFromMetadata,
+  extractSeriesInfo,
+  normalizeSeriesSlug,
+} from '@/lib/series-parser';
+import {
+  fetchFacebookOpenGraphMetadata,
+  parseFacebookItemByRegex,
+  refineFacebookBatchWithGemini,
+} from '@/lib/facebook/metadata';
 import { loadWorkspaceDataForUser } from '@/lib/workspace/loader';
 
 export const dynamic = 'force-dynamic';
-export const maxDuration = 30;
+export const maxDuration = 60;
 
 const CORS_HEADERS: Record<string, string> = {
   'Access-Control-Allow-Origin': '*',
@@ -30,7 +39,7 @@ export async function OPTIONS() {
 }
 
 /**
- * GET /api/videos/import-facebook — Trả về token cá nhân đã ký HMAC để sinh nút Bookmarklet 1-Click cho user đang đăng nhập.
+ * GET /api/videos/import-facebook — Trả về token cá nhân đã ký HMAC để sinh nút Bookmarklet 1-Click.
  */
 export async function GET() {
   const auth = await verifyWhitelistedUser();
@@ -50,12 +59,15 @@ export async function GET() {
 interface ImportFacebookItemInput {
   url?: string;
   title?: string;
+  thumbnail?: string;
+  author?: string;
 }
 
 /**
- * Chuẩn hóa URL video Facebook (hỗ trợ /videos/, /watch/, /reel/, /posts/, fb.watch) và sinh video_id duy nhất ổn định.
+ * Chuẩn hóa URL video Facebook (hỗ trợ /videos/, /watch/, /reel/, /posts/, /share/v/, /share/r/, fb.watch)
+ * và sinh video_id duy nhất ổn định.
  */
-function normalizeFacebookVideoUrl(rawUrl: string): {
+export function normalizeFacebookVideoUrl(rawUrl: string): {
   canonicalUrl: string;
   videoId: string;
 } | null {
@@ -82,11 +94,11 @@ function normalizeFacebookVideoUrl(rawUrl: string): {
   const path = parsed.pathname;
   const watchV = parsed.searchParams.get('v')?.trim();
 
-  // Nhận diện các đường dẫn video hợp lệ của Facebook
   const videoIdMatch =
     path.match(/\/videos\/(?:[^/]+\/)?(\d+)/i) ||
     path.match(/\/reel\/(\d+)/i) ||
-    path.match(/\/posts\/([a-zA-Z0-9._-]+)/i);
+    path.match(/\/posts\/([a-zA-Z0-9._-]+)/i) ||
+    path.match(/\/share\/[vr]\/([a-zA-Z0-9._-]+)/i);
 
   const isWatchPath = /\/watch\/?/i.test(path) && Boolean(watchV);
   const isFbWatch = host === 'fb.watch' && path.replace(/\//g, '').length >= 4;
@@ -106,7 +118,6 @@ function normalizeFacebookVideoUrl(rawUrl: string): {
     canonicalUrl = `https://fb.watch/${slug}/`;
     stableKey = `fbwatch_${slug}`;
   } else {
-    // Bỏ toàn bộ query tracking (?mibextid=..., ?ref=...) để lọc trùng chuẩn xác
     const cleanPath = path.replace(/\/+$/, '');
     canonicalUrl = `https://www.facebook.com${cleanPath}`;
     stableKey = videoIdMatch?.[1] ?? cleanPath;
@@ -123,20 +134,8 @@ function normalizeFacebookVideoUrl(rawUrl: string): {
   };
 }
 
-function extractEpisodeNumberFromText(text: string): number | null {
-  const m = text.match(
-    /(?:tập|tap|ep\.?|episode|chương|chuong|phần|phan)\s*0*(\d{1,4})/i,
-  );
-  if (m?.[1]) {
-    const n = Number(m[1]);
-    return Number.isFinite(n) && n > 0 ? n : null;
-  }
-  return null;
-}
-
 /**
- * POST /api/videos/import-facebook — Nhập hàng loạt link video Facebook vào AniSub.
- * Hỗ trợ xác thực bằng Session Cookie hoặc Bearer Bookmarklet Token / CRON_SECRET (cho phép gọi CORS từ tab Facebook).
+ * POST /api/videos/import-facebook — Nhập hàng loạt link video Facebook với tự động bóc OG Metadata + gom bộ thông minh.
  */
 export async function POST(request: Request) {
   let body: {
@@ -200,9 +199,16 @@ export async function POST(request: Request) {
   // 2. Chuẩn hóa & lọc trùng URL Facebook
   const deduped = new Map<
     string,
-    { canonicalUrl: string; videoId: string; rawTitle: string }
+    {
+      canonicalUrl: string;
+      videoId: string;
+      userPrefix: string;
+      bookmarkletThumb: string | null;
+      bookmarkletAuthor: string | null;
+    }
   >();
-  for (const item of rawItems.slice(0, 100)) {
+
+  for (const item of rawItems.slice(0, 60)) {
     const urlStr = typeof item?.url === 'string' ? item.url : '';
     const normalized = normalizeFacebookVideoUrl(urlStr);
     if (!normalized) continue;
@@ -210,7 +216,15 @@ export async function POST(request: Request) {
       deduped.set(normalized.videoId, {
         canonicalUrl: normalized.canonicalUrl,
         videoId: normalized.videoId,
-        rawTitle: typeof item?.title === 'string' ? item.title.trim() : '',
+        userPrefix: typeof item?.title === 'string' ? item.title.trim() : '',
+        bookmarkletThumb:
+          typeof item?.thumbnail === 'string' && /^https?:\/\//i.test(item.thumbnail.trim())
+            ? item.thumbnail.trim()
+            : null,
+        bookmarkletAuthor:
+          typeof item?.author === 'string' && item.author.trim()
+            ? item.author.trim()
+            : null,
       });
     }
   }
@@ -220,29 +234,141 @@ export async function POST(request: Request) {
       NextResponse.json(
         {
           error:
-            'Không tìm thấy link video Facebook hợp lệ (/videos/, /watch/, /reel/, /posts/ hoặc fb.watch).',
+            'Không tìm thấy link video Facebook hợp lệ (/videos/, /watch/, /reel/, /posts/, /share/v/ hoặc fb.watch).',
         },
         { status: 400 },
       ),
     );
   }
 
-  const admin = createAdminClient();
-  const targetSeriesTitle = body.targetSeriesTitle?.trim() || '';
+  // 3. Tự động bóc tách Open Graph Metadata (og:title, og:description, og:image, tên Fanpage) song song
+  const itemsList = Array.from(deduped.values());
+  const enrichedItems = await Promise.all(
+    itemsList.map(async (entry, idx) => {
+      const needsOgFetch =
+        !entry.bookmarkletThumb ||
+        !entry.bookmarkletAuthor ||
+        cleanSeriesTitleFromMetadata(entry.userPrefix).length < 3;
+
+      const og = needsOgFetch
+        ? await fetchFacebookOpenGraphMetadata(entry.canonicalUrl)
+        : null;
+
+      const finalUrl = og?.finalUrl || entry.canonicalUrl;
+      const thumbnailUrl = entry.bookmarkletThumb || og?.ogImage || null;
+      const authorName = entry.bookmarkletAuthor || og?.authorName || null;
+      const ogTitle = og?.ogTitle ?? null;
+      const ogDescription = og?.ogDescription ?? null;
+
+      return {
+        index: idx,
+        ...entry,
+        finalUrl,
+        thumbnailUrl,
+        authorName,
+        ogTitle,
+        ogDescription,
+      };
+    }),
+  );
+
+  const optionalTargetSeries = body.targetSeriesTitle?.trim() || '';
   const requestedCategory = body.category?.trim() || '';
 
-  // 3. Nếu user chọn bộ phim cần ghép vào -> tìm bộ phim YouTube tương ứng để kế thừa channel_id, playlist_id & thumbnail
-  let matchedChannelId: string | null = body.targetChannelId?.trim() || null;
-  let matchedPlaylistId: string | null = null;
-  let matchedThumbnailUrl: string | null = null;
-  let matchedGenre: string | null = requestedCategory || null;
-  let matchedSeriesName: string | null = targetSeriesTitle || null;
+  // 4. Phân tích tên bộ phim gốc & nhãn mùa/tập (Regex + Gemini AI batch fallback cho lô nhiều video hoặc tiêu đề phức tạp)
+  const regexParsed = enrichedItems.map((it) =>
+    parseFacebookItemByRegex({
+      userPrefix: it.userPrefix,
+      ogTitle: it.ogTitle,
+      ogDescription: it.ogDescription,
+      fallbackSeriesTitle: optionalTargetSeries || undefined,
+    }),
+  );
 
-  if (targetSeriesTitle) {
-    const targetSlug = normalizeSeriesSlug(targetSeriesTitle);
+  const needsAiRefine =
+    !optionalTargetSeries &&
+    (enrichedItems.length >= 2 ||
+      regexParsed.some((r) => r.seriesTitle === 'Bộ phim Facebook'));
+
+  const aiParsedMap = needsAiRefine
+    ? await refineFacebookBatchWithGemini(
+        enrichedItems.map((it) => ({
+          index: it.index,
+          userPrefix: it.userPrefix,
+          ogTitle: it.ogTitle,
+          ogDescription: it.ogDescription,
+          authorName: it.authorName,
+        })),
+        optionalTargetSeries || undefined,
+      )
+    : new Map();
+
+  // Gom nhóm nhất quán theo normalized_series_title (Auto-Grouping)
+  const canonicalSeriesBySlug = new Map<string, string>();
+  const resolvedItems = enrichedItems.map((it, idx) => {
+    const aiItem = aiParsedMap.get(it.index);
+    const rxItem = regexParsed[idx];
+
+    const rawSeriesTitle =
+      optionalTargetSeries ||
+      aiItem?.seriesTitle ||
+      rxItem.seriesTitle ||
+      it.authorName ||
+      'Bộ phim Facebook';
+
+    const slug = normalizeSeriesSlug(rawSeriesTitle) || 'bo-phim-facebook';
+    if (!canonicalSeriesBySlug.has(slug)) {
+      canonicalSeriesBySlug.set(slug, rawSeriesTitle);
+    }
+    const unifiedSeriesTitle = canonicalSeriesBySlug.get(slug)!;
+    const episodeLabel = aiItem?.episodeLabel || rxItem.episodeLabel || '';
+    const episodeNumber = aiItem?.episodeNumber ?? rxItem.episodeNumber ?? null;
+
+    return {
+      ...it,
+      unifiedSeriesTitle,
+      unifiedSeriesSlug: slug,
+      episodeLabel,
+      episodeNumber,
+    };
+  });
+
+  // Nếu cả lô có chung 1 Fanpage và một số mục bị thiếu tên phim gốc -> gom chung theo tên phim hợp lệ đầu tiên trong lô
+  const firstValidSeries = resolvedItems.find(
+    (r) => r.unifiedSeriesTitle !== 'Bộ phim Facebook',
+  )?.unifiedSeriesTitle;
+  if (firstValidSeries) {
+    for (const r of resolvedItems) {
+      if (r.unifiedSeriesTitle === 'Bộ phim Facebook') {
+        r.unifiedSeriesTitle = firstValidSeries;
+        r.unifiedSeriesSlug = normalizeSeriesSlug(firstValidSeries);
+      }
+    }
+  }
+
+  // Kế thừa ảnh bìa đầu tiên có trong lô cho các tập cùng bộ chưa có ảnh bìa
+  const thumbBySeriesSlug = new Map<string, string>();
+  for (const r of resolvedItems) {
+    if (r.thumbnailUrl && !thumbBySeriesSlug.has(r.unifiedSeriesSlug)) {
+      thumbBySeriesSlug.set(r.unifiedSeriesSlug, r.thumbnailUrl);
+    }
+  }
+
+  const admin = createAdminClient();
+
+  // 5. Tạo/cập nhật kênh hiển thị theo tên Fanpage thật (hoặc kế thừa kênh YouTube nếu user chọn ghép)
+  const detectedAuthor =
+    resolvedItems.find((r) => r.authorName)?.authorName || null;
+  let targetChannelId: string | null = body.targetChannelId?.trim() || null;
+  let matchedPlaylistId: string | null = null;
+  let matchedYoutubeThumb: string | null = null;
+  let matchedGenre: string | null = requestedCategory || null;
+
+  if (optionalTargetSeries) {
+    const targetSlug = normalizeSeriesSlug(optionalTargetSeries);
     const { data: userChannelRows } = await admin
       .from('user_channels')
-      .select('channel_id, assigned_categories, genre_tags, genre_tag')
+      .select('channel_id')
       .eq('user_id', resolvedUserId)
       .eq('is_selected', true);
 
@@ -266,16 +392,10 @@ export async function POST(request: Request) {
         const seriesSlug = normalizeSeriesSlug(
           row.series_name || info.seriesTitle,
         );
-        if (
-          seriesSlug === targetSlug ||
-          info.seriesSlug === targetSlug ||
-          (row.series_name &&
-            row.series_name.toLowerCase() === targetSeriesTitle.toLowerCase())
-        ) {
-          matchedChannelId = matchedChannelId || row.channel_id;
+        if (seriesSlug === targetSlug || info.seriesSlug === targetSlug) {
+          targetChannelId = targetChannelId || row.channel_id;
           matchedPlaylistId = row.youtube_playlist_id ?? null;
-          matchedThumbnailUrl = row.thumbnail_url ?? null;
-          matchedSeriesName = row.series_name || info.seriesTitle;
+          matchedYoutubeThumb = row.thumbnail_url ?? null;
           if (!matchedGenre && row.detected_genre) {
             matchedGenre = row.detected_genre;
           }
@@ -285,103 +405,79 @@ export async function POST(request: Request) {
     }
   }
 
-  // 4. Nếu chưa gắn vào kênh YouTube nào -> tạo/đảm bảo kênh ảo "Facebook Imports" riêng của user
-  if (!matchedChannelId) {
-    const fbChannelId = `fb_import_${resolvedUserId.slice(0, 8)}`;
+  if (!targetChannelId) {
+    const authorSlug = detectedAuthor
+      ? normalizeSeriesSlug(detectedAuthor).replace(/\s+/g, '_').slice(0, 24)
+      : '';
+    const fbChannelId = authorSlug
+      ? `fb_page_${authorSlug}`
+      : `fb_import_${resolvedUserId.slice(0, 8)}`;
+
     await admin.from('channels').upsert(
       {
         channel_id: fbChannelId,
-        title: 'Facebook Imports',
-        custom_url: '@facebook',
+        title: detectedAuthor || 'Facebook Video',
+        custom_url: detectedAuthor ? `@${authorSlug}` : '@facebook',
+        thumbnail_url: resolvedItems[0]?.thumbnailUrl || null,
         websub_status: 'pending',
         updated_at: new Date().toISOString(),
       },
       { onConflict: 'channel_id' },
     );
 
-    const assignedCats = matchedGenre ? [matchedGenre] : [];
-    const ucPayload: Record<string, unknown> = {
-      user_id: resolvedUserId,
-      channel_id: fbChannelId,
-      is_selected: true,
-      is_subscribed: true,
-      genre_tag: matchedGenre || '',
-      genre_tags: assignedCats,
-      assigned_categories: assignedCats,
-    };
-
-    const ucRes = await admin
-      .from('user_channels')
-      .upsert(ucPayload as never, { onConflict: 'user_id,channel_id' });
-
-    if (ucRes.error) {
-      await admin.from('user_channels').upsert(
-        {
-          user_id: resolvedUserId,
-          channel_id: fbChannelId,
-          is_selected: true,
-          genre_tag: matchedGenre || '',
-          genre_tags: assignedCats,
-        } as never,
-        { onConflict: 'user_id,channel_id' },
-      );
-    }
-
-    matchedChannelId = fbChannelId;
+    targetChannelId = fbChannelId;
   }
 
-  // 5. Chuẩn bị payload UPSERT vào bảng `videos`
+  // 6. Sắp xếp theo số tập/mùa tăng dần trước khi lưu để playlist_position chuẩn xác
+  const sortedResolved = [...resolvedItems].sort(
+    (a, b) => (a.episodeNumber ?? 99999) - (b.episodeNumber ?? 99999),
+  );
+
   const nowIso = new Date().toISOString();
   const baseTimeMs = Date.now();
-  const itemsList = Array.from(deduped.values());
 
-  const rowsToUpsert: Array<Record<string, unknown>> = itemsList.map(
+  const rowsToUpsert: Array<Record<string, unknown>> = sortedResolved.map(
     (entry, idx) => {
-      const parsedFromRaw = extractSeriesInfo({
-        videoId: entry.videoId,
-        channelId: matchedChannelId!,
-        title: entry.rawTitle || targetSeriesTitle || `Video Facebook #${idx + 1}`,
-        seriesName: matchedSeriesName,
-      });
+      const coverThumb =
+        entry.thumbnailUrl ||
+        thumbBySeriesSlug.get(entry.unifiedSeriesSlug) ||
+        matchedYoutubeThumb ||
+        null;
 
-      const epNum = extractEpisodeNumberFromText(entry.rawTitle);
-
-      const finalSeriesName =
-        matchedSeriesName ||
-        (parsedFromRaw.isStandalone ? null : parsedFromRaw.seriesTitle);
-
-      const finalTitle =
-        entry.rawTitle ||
-        (finalSeriesName && epNum !== null
-          ? `${finalSeriesName} - Tập ${epNum} (Facebook)`
-          : finalSeriesName
-            ? `${finalSeriesName} - Phần bổ sung #${idx + 1} (Facebook)`
-            : `Video Facebook #${idx + 1}`);
+      const displayTitle = entry.episodeLabel
+        ? `${entry.unifiedSeriesTitle} — ${entry.episodeLabel}`
+        : entry.userPrefix &&
+            cleanSeriesTitleFromMetadata(entry.userPrefix).length >= 3
+          ? entry.userPrefix
+          : `${entry.unifiedSeriesTitle} — Tập ${entry.episodeNumber ?? idx + 1}`;
 
       return {
         video_id: entry.videoId,
-        channel_id: matchedChannelId!,
-        title: finalTitle,
-        description: `Nguồn Facebook: ${entry.canonicalUrl}`,
-        thumbnail_url: matchedThumbnailUrl,
+        channel_id: targetChannelId!,
+        title: displayTitle,
+        description:
+          entry.ogDescription || `Nguồn Facebook: ${entry.finalUrl}`,
+        thumbnail_url: coverThumb,
         published_at: new Date(baseTimeMs + idx * 1000).toISOString(),
         duration_seconds: 900,
         is_short: false,
-        video_type: epNum !== null || Boolean(finalSeriesName) ? 'episode' : 'full_movie',
+        video_type: 'episode',
         detected_genre: matchedGenre || null,
-        series_name: finalSeriesName,
-        episode_number: epNum,
+        series_name: entry.unifiedSeriesTitle,
+        episode_number: entry.episodeNumber ?? idx + 1,
+        playlist_position: entry.episodeNumber ?? idx + 1,
         youtube_playlist_id: matchedPlaylistId,
         is_manual_tag: Boolean(matchedGenre),
         source_platform: 'facebook',
-        external_url: entry.canonicalUrl,
+        external_url: entry.finalUrl,
         imported_by_user_id: resolvedUserId,
+        merge_with_youtube: Boolean(optionalTargetSeries && matchedPlaylistId),
         created_at: nowIso,
       };
     },
   );
 
-  // UPSERT an toàn: tự động lược bỏ cột mới nếu DB chưa kịp chạy SQL ALTER TABLE và trả warning rõ ràng
+  // UPSERT an toàn: tự động lược bỏ cột mới nếu DB chưa kịp chạy SQL ALTER TABLE
   let warning: string | null = null;
   const droppedCols = new Set<string>();
   let upsertOk = false;
@@ -417,7 +513,7 @@ export async function POST(request: Request) {
     if (colMatch?.[1] && !droppedCols.has(colMatch[1])) {
       droppedCols.add(colMatch[1]);
       warning =
-        'Bảng videos trên Supabase chưa có cột source_platform / external_url. Vui lòng chạy lệnh SQL ALTER TABLE videos để phát video Facebook.';
+        'Bảng videos trên Supabase chưa có đủ cột mở rộng Facebook. Vui lòng chạy lệnh SQL ALTER TABLE videos.';
       continue;
     }
     break;
@@ -434,7 +530,23 @@ export async function POST(request: Request) {
     );
   }
 
-  // Nếu gọi từ giao diện web (không phải Bookmarklet cross-origin), trả kèm workspace mới nhất
+  // Tạo câu tóm tắt trực quan cho người dùng
+  const uniqueSeriesNames = Array.from(
+    new Set(sortedResolved.map((r) => r.unifiedSeriesTitle)),
+  );
+  const firstEpLabel = sortedResolved[0]?.episodeLabel || `Tập 1`;
+  const lastEpLabel =
+    sortedResolved[sortedResolved.length - 1]?.episodeLabel ||
+    `Tập ${sortedResolved.length}`;
+  const summaryMessage =
+    uniqueSeriesNames.length === 1
+      ? `Đã nhận diện ${sortedResolved.length} video thuộc bộ "${uniqueSeriesNames[0]}"${
+          sortedResolved.length > 1
+            ? ` và tự động xếp theo ${firstEpLabel} → ${lastEpLabel}`
+            : ''
+        }.`
+      : `Đã nhận diện ${sortedResolved.length} video thuộc ${uniqueSeriesNames.length} bộ phim (${uniqueSeriesNames.slice(0, 2).join(', ')}) và tự động sắp xếp tập.`;
+
   const workspace = await loadWorkspaceDataForUser(resolvedUserId).catch(
     () => null,
   );
@@ -443,7 +555,8 @@ export async function POST(request: Request) {
     NextResponse.json({
       ok: true,
       importedCount: rowsToUpsert.length,
-      targetSeriesName: matchedSeriesName,
+      seriesNames: uniqueSeriesNames,
+      summaryMessage,
       warning,
       channels: workspace?.channels,
       videos: workspace?.videos,

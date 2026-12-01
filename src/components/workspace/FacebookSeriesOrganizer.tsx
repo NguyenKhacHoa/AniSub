@@ -14,6 +14,7 @@ import {
   Tv2,
   ImageIcon,
   Link2,
+  RefreshCw,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -65,6 +66,7 @@ export function FacebookSeriesOrganizer({
   const [newSeriesCategory, setNewSeriesCategory] = useState('');
   const [newSeriesThumb, setNewSeriesThumb] = useState('');
   const [isSaving, setIsSaving] = useState(false);
+  const [isRescanning, setIsRescanning] = useState(false);
 
   // Đồng bộ bản nháp khi modal mở (khởi tạo qua hàm reset khi nhấn mở)
   const buildInitialDrafts = (videos: CinemaVideoItem[]): DraftVideoItem[] => {
@@ -336,6 +338,37 @@ export function FacebookSeriesOrganizer({
     }
   };
 
+  const handleRescanMetadata = async () => {
+    if (isRescanning || isSaving) return;
+    setIsRescanning(true);
+    try {
+      const res = await fetch('/api/videos/facebook-organize', {
+        method: 'POST',
+      });
+      const payload = (await res.json().catch(() => ({}))) as {
+        rescannedCount?: number;
+        summaryMessage?: string;
+        channels?: ChannelWithSelection[];
+        videos?: CinemaVideoItem[];
+        error?: string;
+      };
+      if (!res.ok) {
+        toast.error(payload.error || 'Không thể quét lại thông tin Facebook.');
+        return;
+      }
+      onSaved({ channels: payload.channels, videos: payload.videos });
+      setDrafts([]);
+      toast.success(
+        payload.summaryMessage ||
+          `Đã quét lại thông tin và gom nhóm ${payload.rescannedCount ?? 0} video Facebook!`,
+      );
+    } catch {
+      toast.error('Lỗi kết nối khi quét lại thông tin Facebook.');
+    } finally {
+      setIsRescanning(false);
+    }
+  };
+
   return (
     <div
       role="dialog"
@@ -350,7 +383,7 @@ export function FacebookSeriesOrganizer({
 
       <div className="relative z-10 flex h-[86dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-2xl">
         {/* Header 1 dòng gọn gàng */}
-        <header className="flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-5 py-3.5">
+        <header className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--border-subtle)] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
             <div className="flex size-8 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent-primary)]">
               <Tv2 className="size-4" />
@@ -368,8 +401,28 @@ export function FacebookSeriesOrganizer({
           <div className="flex items-center gap-2">
             <Button
               type="button"
+              variant="outline"
+              onClick={() => void handleRescanMetadata()}
+              disabled={isRescanning || isSaving || facebookVideos.length === 0}
+              title="Tự động lấy lại tiêu đề, ảnh bìa, tên Fanpage từ Facebook và gom các mục Mùa/Tập vào chung 1 bộ phim"
+              className="h-9 rounded-xl border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+            >
+              <RefreshCw
+                className={`mr-1.5 size-3.5 text-[var(--accent-primary)] ${
+                  isRescanning ? 'animate-spin' : ''
+                }`}
+              />
+              <span>
+                {isRescanning
+                  ? 'Đang quét lại...'
+                  : 'Quét lại thông tin & Gom nhóm'}
+              </span>
+            </Button>
+
+            <Button
+              type="button"
               onClick={() => void handleSaveAll()}
-              disabled={isSaving || effectiveDrafts.length === 0}
+              disabled={isSaving || isRescanning || effectiveDrafts.length === 0}
               className="h-9 rounded-xl bg-[var(--accent-primary)] px-4 text-xs font-semibold text-[var(--accent-foreground)] cursor-pointer"
             >
               {isSaving ? (

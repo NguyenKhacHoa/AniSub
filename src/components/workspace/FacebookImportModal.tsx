@@ -67,13 +67,14 @@ function parseBulkFacebookLines(
 
 /**
  * Tạo chuỗi mã JavaScript Bookmarklet gọn nhẹ để kéo thả lên thanh dấu trang trình duyệt.
- * Khi bấm trên trang Facebook, tự quét toàn bộ link /videos/, /watch/, /reel/, /posts/ kèm tiêu đề
- * và gửi CORS trực tiếp về `/api/videos/import-facebook` kèm toast thông báo ngay trên Facebook.
+ * Khi bấm trên trang Facebook, tự quét toàn bộ link /videos/, /watch/, /reel/, /posts/, /share/v/
+ * kèm nội dung bài viết (`title`), ảnh bìa (`thumbnail` từ thẻ `<img>`), và tên Fanpage (`author`),
+ * sau đó gửi CORS trực tiếp về `/api/videos/import-facebook` kèm toast thông báo ngay trên Facebook.
  */
 function buildFacebookBookmarkletCode(origin: string, token: string): string {
   const safeOrigin = JSON.stringify(origin);
   const safeToken = JSON.stringify(token);
-  const fnBody = `(()=>{var showToast=function(msg,isErr){var el=document.createElement('div');el.textContent=msg;el.style.cssText='position:fixed;bottom:24px;right:24px;z-index:2147483647;padding:12px 16px;border-radius:12px;font:600 13px/1.4 system-ui,sans-serif;color:#fff;box-shadow:0 12px 30px rgba(0,0,0,.45);background:'+(isErr?'#e11d48':'#059669');document.body.appendChild(el);setTimeout(function(){el.remove();},4500);};var anchors=Array.from(document.querySelectorAll('a[href*="/videos/"],a[href*="/watch/"],a[href*="/reel/"],a[href*="/posts/"]'));var seen=new Set();var items=[];anchors.forEach(function(a){try{var href=a.href;if(!href||seen.has(href))return;seen.add(href);var t=(a.getAttribute('aria-label')||a.textContent||'').replace(/\\s+/g,' ').trim();if(!t||t.length<4){var card=a.closest('[role="article"]')||a.parentElement;t=(card&&card.textContent||'').replace(/\\s+/g,' ').trim().slice(0,140);}items.push({url:href,title:t.slice(0,160)});}catch(e){}});if(items.length===0&&/(videos|watch|reel|posts)/.test(location.href)){items.push({url:location.href,title:document.title.replace(/\\s*\\|\\s*Facebook$/i,'').trim()});}if(!items.length){showToast('AniSub: Không tìm thấy link video Facebook nào trên trang này.',true);return;}var series=window.prompt('AniSub tìm thấy '+items.length+' video Facebook.\\nNhập tên Bộ phim cần ghép vào (hoặc để trống để tự tách):','');if(series===null)return;showToast('AniSub: Đang gửi '+items.length+' video về rạp phim...',false);fetch(${safeOrigin}+'/api/videos/import-facebook',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+${safeToken}},body:JSON.stringify({items:items,targetSeriesTitle:series.trim()})}).then(function(r){return r.json().then(function(d){return{ok:r.ok,d:d};});}).then(function(res){if(!res.ok){showToast('AniSub lỗi: '+(res.d&&res.d.error||'Không thể nhập'),true);}else{showToast('AniSub: Đã nhập thành công '+(res.d.importedCount||items.length)+' tập từ Facebook!',false);}}).catch(function(err){showToast('AniSub lỗi kết nối: '+(err&&err.message||err),true);});})();`;
+  const fnBody = `(()=>{var showToast=function(msg,isErr){var el=document.createElement('div');el.textContent=msg;el.style.cssText='position:fixed;bottom:24px;right:24px;z-index:2147483647;padding:12px 16px;border-radius:12px;font:600 13px/1.4 system-ui,sans-serif;color:#fff;box-shadow:0 12px 30px rgba(0,0,0,.45);background:'+(isErr?'#e11d48':'#059669');document.body.appendChild(el);setTimeout(function(){el.remove();},5000);};var pageAuthor=(document.querySelector('h1')&&document.querySelector('h1').textContent||'').replace(/\\s+/g,' ').trim()||document.title.replace(/\\s*\\|\\s*Facebook$/i,'').trim();var anchors=Array.from(document.querySelectorAll('a[href*="/videos/"],a[href*="/watch/"],a[href*="/reel/"],a[href*="/posts/"],a[href*="/share/v/"]'));var seen=new Set();var items=[];anchors.forEach(function(a){try{var href=a.href;if(!href||seen.has(href))return;seen.add(href);var card=a.closest('[role="article"]')||a.closest('div[data-pagelet]')||a.parentElement;var t=(a.getAttribute('aria-label')||a.textContent||'').replace(/\\s+/g,' ').trim();if(!t||t.length<4){t=(card&&card.textContent||'').replace(/\\s+/g,' ').trim().slice(0,180);}var imgEl=(a.querySelector('img')||(card&&card.querySelector('img[src*="fbcdn"],img[src*="scontent"]')));var thumb=(imgEl&&imgEl.src&&imgEl.src.indexOf('http')===0)?imgEl.src:'';var authorEl=card&&card.querySelector('h2,h3,strong');var author=(authorEl&&authorEl.textContent||'').replace(/\\s+/g,' ').trim()||pageAuthor;items.push({url:href,title:t.slice(0,180),thumbnail:thumb,author:author.slice(0,80)});}catch(e){}});if(items.length===0&&/(videos|watch|reel|posts|share\\/v)/.test(location.href)){var ogImg=document.querySelector('meta[property="og:image"]');items.push({url:location.href,title:document.title.replace(/\\s*\\|\\s*Facebook$/i,'').trim(),thumbnail:(ogImg&&ogImg.content)||'',author:pageAuthor});}if(!items.length){showToast('AniSub: Không tìm thấy link video Facebook nào trên trang này.',true);return;}var series=window.prompt('AniSub tìm thấy '+items.length+' video Facebook.\\nBỏ trống để AniSub tự nhận diện tên phim & gom tập (hoặc nhập tên bộ phim để ghi đè):','');if(series===null)return;showToast('AniSub: Đang gửi '+items.length+' video & tự động lấy ảnh bìa...',false);fetch(${safeOrigin}+'/api/videos/import-facebook',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+${safeToken}},body:JSON.stringify({items:items,targetSeriesTitle:series.trim()||undefined})}).then(function(r){return r.json().then(function(d){return{ok:r.ok,d:d};});}).then(function(res){if(!res.ok){showToast('AniSub lỗi: '+(res.d&&res.d.error||'Không thể nhập'),true);}else{showToast(res.d&&res.d.summaryMessage||'AniSub: Đã nhập thành công '+(res.d.importedCount||items.length)+' tập từ Facebook!',false);}}).catch(function(err){showToast('AniSub lỗi kết nối: '+(err&&err.message||err),true);});})();`;
   return `javascript:${encodeURIComponent(fnBody)}`;
 }
 
@@ -172,6 +173,7 @@ export function FacebookImportModal({
       });
       const payload = (await res.json().catch(() => ({}))) as {
         importedCount?: number;
+        summaryMessage?: string;
         warning?: string | null;
         channels?: ChannelWithSelection[];
         videos?: CinemaVideoItem[];
@@ -188,7 +190,8 @@ export function FacebookImportModal({
         toast.warning(payload.warning);
       } else {
         toast.success(
-          `Đã nhập thành công ${payload.importedCount ?? parsedItems.length} tập phim từ Facebook!`,
+          payload.summaryMessage ||
+            `Đã nhập thành công ${payload.importedCount ?? parsedItems.length} tập phim từ Facebook!`,
         );
       }
       setRawUrlsText('');
@@ -233,10 +236,10 @@ export function FacebookImportModal({
             </div>
             <div>
               <h2 className="text-sm font-semibold text-[var(--text-primary)]">
-                Bù tập phim từ Facebook
+                Nhập nhanh tập phim từ Facebook
               </h2>
               <p className="text-[11px] text-[var(--text-secondary)]">
-                Gom tập bị cắt trên YouTube vào chung 1 danh sách phát trên AniSub
+                Tự động lấy tiêu đề, ảnh bìa, tên Fanpage &amp; gom bộ theo mùa/tập
               </p>
             </div>
           </div>
@@ -282,16 +285,39 @@ export function FacebookImportModal({
         {/* Nội dung Tab */}
         {activeTab === 'paste' ? (
           <form onSubmit={handleBulkImport} className="flex flex-col gap-3.5 p-5">
+            {/* Ô Dán danh sách link Facebook đặt lên ĐẦU TIÊN và nổi bật nhất */}
+            <div>
+              <div className="mb-1.5 flex items-center justify-between">
+                <label className="text-xs font-semibold text-[var(--text-primary)]">
+                  Dán danh sách link video Facebook (mỗi dòng 1 link)
+                </label>
+                <span className="text-[11px] tabular-nums text-[var(--text-secondary)]">
+                  Đã nhận diện: <strong>{parsedItems.length}</strong> link hợp lệ
+                </span>
+              </div>
+              <textarea
+                rows={6}
+                autoFocus
+                value={rawUrlsText}
+                onChange={(e) => setRawUrlsText(e.target.value)}
+                disabled={isImporting}
+                placeholder={`Chỉ cần dán link Facebook (/videos/, /watch/, /reel/, /share/v/, fb.watch):\nhttps://www.facebook.com/fanpage/videos/123456789\nhttps://www.facebook.com/watch/?v=987654321\n(Hoặc dán kèm nhãn như "Mùa 1 - 4: https://...")`}
+                className="w-full resize-none rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 text-xs leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] outline-none focus:border-[var(--accent-primary)] disabled:opacity-60"
+              />
+            </div>
+
+            {/* Tùy chọn nâng cao (Optional): Tên bộ phim & Thể loại */}
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--text-primary)]">
-                  Ghép vào bộ phim (tùy chọn)
+                <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+                  Tên bộ phim (Tùy chọn — bỏ trống để tự lấy &amp; gom tập)
                 </label>
                 <Input
                   list="anisub-series-datalist"
                   value={targetSeriesTitle}
                   onChange={(e) => setTargetSeriesTitle(e.target.value)}
-                  placeholder="Chọn hoặc gõ tên bộ phim..."
+                  disabled={isImporting}
+                  placeholder="Bỏ trống để hệ thống tự nhận diện..."
                   className="h-9 rounded-xl border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-xs text-[var(--text-primary)]"
                 />
                 <datalist id="anisub-series-datalist">
@@ -302,15 +328,16 @@ export function FacebookImportModal({
               </div>
 
               <div>
-                <label className="mb-1 block text-xs font-medium text-[var(--text-primary)]">
-                  Thể loại (tùy chọn)
+                <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+                  Thể loại (Tùy chọn)
                 </label>
                 <select
                   value={selectedCategory}
                   onChange={(e) => setSelectedCategory(e.target.value)}
+                  disabled={isImporting}
                   className="h-9 w-full rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent-primary)]"
                 >
-                  <option value="">Tự kế thừa từ bộ phim</option>
+                  <option value="">Tự kế thừa / Chưa phân loại</option>
                   {userCategories.map((cat) => (
                     <option key={cat.id || cat.name} value={cat.name}>
                       {cat.name}
@@ -320,29 +347,21 @@ export function FacebookImportModal({
               </div>
             </div>
 
-            <div>
-              <div className="mb-1 flex items-center justify-between">
-                <label className="text-xs font-medium text-[var(--text-primary)]">
-                  Danh sách link video Facebook (1 hoặc nhiều dòng)
-                </label>
-                <span className="text-[11px] tabular-nums text-[var(--text-secondary)]">
-                  Đã nhận diện: <strong>{parsedItems.length}</strong> link hợp lệ
+            {isImporting && (
+              <div className="flex items-center gap-2 rounded-xl border border-[var(--accent-primary)]/35 bg-[var(--accent-soft)] px-3 py-2 text-xs font-medium text-[var(--accent-primary)]">
+                <Loader2 className="size-3.5 shrink-0 animate-spin" />
+                <span>
+                  Đang tự động lấy tiêu đề, ảnh bìa và phân tích mùa/tập...
                 </span>
               </div>
-              <textarea
-                rows={6}
-                value={rawUrlsText}
-                onChange={(e) => setRawUrlsText(e.target.value)}
-                placeholder={`Dán mỗi dòng 1 link Facebook (/videos/, /watch/, /reel/, /posts/):\nTập 11 | https://www.facebook.com/fanpage/videos/123456789\nTập 12 | https://www.facebook.com/watch/?v=987654321`}
-                className="w-full resize-none rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 text-xs leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] outline-none focus:border-[var(--accent-primary)]"
-              />
-            </div>
+            )}
 
             <div className="flex items-center justify-end gap-2 pt-1">
               <Button
                 type="button"
                 variant="outline"
                 onClick={onClose}
+                disabled={isImporting}
                 className="h-9 rounded-xl border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-4 text-xs text-[var(--text-primary)] cursor-pointer"
               >
                 Hủy
@@ -355,12 +374,10 @@ export function FacebookImportModal({
                 {isImporting ? (
                   <>
                     <Loader2 className="mr-1.5 size-3.5 animate-spin" />
-                    <span>Đang nhập...</span>
+                    <span>Đang phân tích &amp; nhập...</span>
                   </>
                 ) : (
-                  <span>
-                    Nhập ngay ({parsedItems.length} tập)
-                  </span>
+                  <span>Nhập ngay ({parsedItems.length} link)</span>
                 )}
               </Button>
             </div>

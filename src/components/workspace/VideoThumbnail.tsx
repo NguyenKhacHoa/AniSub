@@ -79,8 +79,15 @@ export const VideoThumbnail = React.memo(function VideoThumbnail({
 
   if (!currentSrc) {
     return (
-      <div className="flex size-full items-center justify-center">
-        <Film className="size-6 text-[var(--text-secondary)]" />
+      <div className="flex size-full flex-col items-center justify-center gap-2 bg-gradient-to-br from-slate-800 via-slate-900 to-indigo-950 p-4 text-center">
+        <div className="flex size-10 items-center justify-center rounded-xl border border-white/15 bg-white/10 text-white/85">
+          <Film className="size-5" />
+        </div>
+        {alt && (
+          <p className="line-clamp-2 max-w-[90%] text-xs font-medium leading-snug text-white/80">
+            {alt}
+          </p>
+        )}
       </div>
     );
   }

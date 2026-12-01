@@ -157,10 +157,13 @@ export function parseEpisodeInfo(
   fallbackEpisodeNumber: number | null = null,
 ): ParsedEpisodeInfo {
   const seasonMatch = title.match(
-    /\b(?:mùa|mua|season|ss|phần|phan)\s*\.?\s*(\d{1,2})\b/i,
+    /\b(?:mùa|mua|season|ss|phần|phan)\s*\.?\s*(\d{1,2})(?:\s*[-–~&+]\s*(\d{1,2}))?\b/i,
   );
   const seasonKeywordRaw = seasonMatch?.[0] ?? '';
   const seasonNumber = seasonMatch ? Number.parseInt(seasonMatch[1], 10) : null;
+  const seasonEndNumber = seasonMatch?.[2]
+    ? Number.parseInt(seasonMatch[2], 10)
+    : null;
   const isPartKeyword = /^(?:phần|phan)/i.test(seasonKeywordRaw.trim());
 
   // Tìm số tập (hỗ trợ dải tập như 01-02, 258-259, 10 - 11, 12&13)
@@ -180,9 +183,13 @@ export function parseEpisodeInfo(
 
     let episodeLabel = `${prefix} ${epRangeStr}`;
     if (seasonNumber !== null) {
+      const seasonStr =
+        seasonEndNumber !== null && seasonEndNumber !== seasonNumber
+          ? `${seasonNumber}-${seasonEndNumber}`
+          : `${seasonNumber}`;
       episodeLabel = isPartKeyword
-        ? `Phần ${seasonNumber} - ${episodeLabel}`
-        : `${episodeLabel} (Mùa ${seasonNumber})`;
+        ? `Phần ${seasonStr} - ${episodeLabel}`
+        : `${episodeLabel} (Mùa ${seasonStr})`;
     }
 
     const sortBase = Math.max(startNum, endNum);
@@ -199,17 +206,19 @@ export function parseEpisodeInfo(
     };
   }
 
-  // Trường hợp chỉ ghi "Phần X" hoặc "Mùa X" mà không ghi số tập
+  // Trường hợp chỉ ghi "Phần X" hoặc "Mùa X" (hoặc dải "Mùa 1 - 4", "Mùa 5 - 8")
   if (seasonNumber !== null) {
-    const label = isPartKeyword
-      ? `Phần ${seasonNumber}`
-      : `Mùa ${seasonNumber}`;
+    const prefix = isPartKeyword ? 'Phần' : 'Mùa';
+    const rangeStr =
+      seasonEndNumber !== null && seasonEndNumber !== seasonNumber
+        ? `${seasonNumber} - ${seasonEndNumber}`
+        : `${seasonNumber}`;
     return {
-      episodeLabel: label,
+      episodeLabel: `${prefix} ${rangeStr}`,
       episodeSortNumber: seasonNumber,
       seasonNumber,
       episodeStart: seasonNumber,
-      episodeEnd: seasonNumber,
+      episodeEnd: seasonEndNumber ?? seasonNumber,
       hasExplicitMarker: true,
     };
   }
@@ -234,6 +243,52 @@ export function parseEpisodeInfo(
     episodeEnd: null,
     hasExplicitMarker: false,
   };
+}
+
+/**
+ * Làm sạch tên bộ phim gốc: loại bỏ toàn bộ tiền tố/hậu tố chỉ mùa, phần, tập, chất lượng
+ * ("Mùa 1 - 4:", "Phần 2", "Tập 10-20", "Full", "Thuyết Minh", "Vietsub", "4K", dấu ":" / "|" ở đầu-cuối).
+ */
+export function cleanSeriesTitleFromMetadata(rawTitle: string): string {
+  let cleaned = rawTitle
+    .normalize('NFC')
+    .replace(/#[^\s#]+/g, ' ')
+    .replace(/https?:\/\/\S+/gi, ' ')
+    .replace(/\[[^\]]*\]/g, ' ')
+    .replace(/\((?:vietsub|thuyết\s*minh|thuyet\s*minh|full|4k|hd|1080p|engsub|lồng\s*tiếng|mùa\s*\d+[^)]*|phần\s*\d+[^)]*|tập\s*\d+[^)]*)\)/gi, ' ');
+
+  // Nếu có phân cách "|" -> chọn đoạn giàu nội dung nhất không phải chỉ mùa/tập/chất lượng
+  if (cleaned.includes('|')) {
+    const parts = cleaned
+      .split('|')
+      .map((p) => p.trim())
+      .filter(Boolean);
+    const meaningful = parts.find(
+      (p) =>
+        !/^(?:(?:mùa|mua|season|ss|phần|phan|tập|tap|ep|episode|chương|chuong)\s*\.?\s*\d+(?:\s*[-–~&+]\s*\d+)?[\s:–—-]*)+$/i.test(
+          p,
+        ) &&
+        !/^(?:vietsub|thuyết\s*minh|thuyet\s*minh|lồng\s*tiếng|full|4k|hd|facebook|review\s*phim|tóm\s*tắt\s*phim)$/i.test(
+          p,
+        ),
+    );
+    if (meaningful) cleaned = meaningful;
+  }
+
+  cleaned = cleaned
+    .replace(
+      /\b(?:mùa|mua|season|ss|phần|phan|tập|tap|ep|episode|chương|chuong)\s*\.?\s*\d{1,4}(?:\s*[-–~&+]\s*\d{1,4})?\b/gi,
+      ' ',
+    )
+    .replace(
+      /\b(?:vietsub|thuyết\s*minh|thuyet\s*minh|lồng\s*tiếng|long\s*tieng|engsub|full\s*hd|full\s*bộ|full\s*tập|full|trọn\s*bộ|tron\s*bo|tổng\s*hợp|tong\s*hop|4k|1080p|720p|60fps|hd|facebook|reel|reels)\b/gi,
+      ' ',
+    )
+    .replace(/^[\s:|–—\-•.,/\\]+|[\s:|–—\-•.,/\\]+$/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+
+  return cleaned;
 }
 
 /**

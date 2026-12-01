@@ -1,10 +1,193 @@
 import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/server';
 import { verifyWhitelistedUser } from '@/lib/auth/whitelist';
+import {
+  cleanSeriesTitleFromMetadata,
+  normalizeSeriesSlug,
+} from '@/lib/series-parser';
+import {
+  fetchFacebookOpenGraphMetadata,
+  parseFacebookItemByRegex,
+  refineFacebookBatchWithGemini,
+} from '@/lib/facebook/metadata';
 import { loadWorkspaceDataForUser } from '@/lib/workspace/loader';
 
 export const dynamic = 'force-dynamic';
-export const maxDuration = 30;
+export const maxDuration = 60;
+
+/**
+ * POST /api/videos/facebook-organize
+ * Quét lại Open Graph Metadata (tiêu đề, ảnh bìa, tên Fanpage) & gom nhóm lại toàn bộ video Facebook
+ * đã nhập trước đó của user (ví dụ tự gom 4 thẻ "Mùa 1 - 4", "Mùa 5 - 8", "Mùa 9", "Mùa 10" về đúng 1 bộ phim gốc).
+ */
+export async function POST() {
+  const auth = await verifyWhitelistedUser();
+  if (!auth.allowed || !auth.userId) {
+    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  }
+
+  const admin = createAdminClient();
+  const { data: fbRows, error: fetchErr } = await admin
+    .from('videos')
+    .select(
+      'video_id, channel_id, title, series_name, episode_number, thumbnail_url, external_url, source_platform, imported_by_user_id',
+    )
+    .eq('imported_by_user_id', auth.userId)
+    .limit(200);
+
+  if (fetchErr) {
+    return NextResponse.json(
+      { error: `Không thể tải danh sách phim Facebook: ${fetchErr.message}` },
+      { status: 500 },
+    );
+  }
+
+  const rows = (fbRows ?? []).filter(
+    (r) =>
+      (r.source_platform === 'facebook' || r.video_id.startsWith('fb_')) &&
+      Boolean(r.external_url),
+  );
+
+  if (rows.length === 0) {
+    return NextResponse.json({
+      ok: true,
+      rescannedCount: 0,
+      summaryMessage: 'Không có video Facebook nào cần quét lại.',
+    });
+  }
+
+  // 1. Quét lại OG Metadata song song cho toàn bộ video FB hiện có
+  const enriched = await Promise.all(
+    rows.map(async (row, idx) => {
+      const og = await fetchFacebookOpenGraphMetadata(row.external_url!);
+      return {
+        index: idx,
+        row,
+        og,
+      };
+    }),
+  );
+
+  const regexParsed = enriched.map((it) =>
+    parseFacebookItemByRegex({
+      userPrefix: it.row.title || '',
+      ogTitle: it.og.ogTitle,
+      ogDescription: it.og.ogDescription,
+    }),
+  );
+
+  const aiMap = await refineFacebookBatchWithGemini(
+    enriched.map((it) => ({
+      index: it.index,
+      userPrefix: it.row.title || '',
+      ogTitle: it.og.ogTitle,
+      ogDescription: it.og.ogDescription,
+      authorName: it.og.authorName,
+    })),
+  );
+
+  const canonicalBySlug = new Map<string, string>();
+  const resolved = enriched.map((it, idx) => {
+    const ai = aiMap.get(it.index);
+    const rx = regexParsed[idx];
+    const rawSeries =
+      ai?.seriesTitle ||
+      rx.seriesTitle ||
+      it.og.authorName ||
+      cleanSeriesTitleFromMetadata(it.row.series_name || '') ||
+      'Bộ phim Facebook';
+    const slug = normalizeSeriesSlug(rawSeries) || 'bo-phim-facebook';
+    if (!canonicalBySlug.has(slug)) {
+      canonicalBySlug.set(slug, rawSeries);
+    }
+    const unifiedSeries = canonicalBySlug.get(slug)!;
+    const epLabel = ai?.episodeLabel || rx.episodeLabel || '';
+    const epNum =
+      ai?.episodeNumber ?? rx.episodeNumber ?? it.row.episode_number ?? idx + 1;
+
+    return {
+      ...it,
+      unifiedSeries,
+      slug,
+      epLabel,
+      epNum,
+    };
+  });
+
+  // Kế thừa ảnh bìa đầu tiên hợp lệ cho các tập cùng bộ
+  const thumbBySlug = new Map<string, string>();
+  for (const r of resolved) {
+    const t = r.og.ogImage || r.row.thumbnail_url;
+    if (t && !thumbBySlug.has(r.slug)) {
+      thumbBySlug.set(r.slug, t);
+    }
+  }
+
+  // Cập nhật tên Fanpage nếu lấy được từ OG
+  const detectedAuthor =
+    resolved.find((r) => r.og.authorName)?.og.authorName || null;
+  let updatedChannelId: string | null = null;
+  if (detectedAuthor) {
+    const authorSlug = normalizeSeriesSlug(detectedAuthor)
+      .replace(/\s+/g, '_')
+      .slice(0, 24);
+    const fbChannelId = `fb_page_${authorSlug}`;
+    await admin.from('channels').upsert(
+      {
+        channel_id: fbChannelId,
+        title: detectedAuthor,
+        custom_url: `@${authorSlug}`,
+        thumbnail_url: resolved.find((r) => r.og.ogImage)?.og.ogImage || null,
+        websub_status: 'pending',
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'channel_id' },
+    );
+    updatedChannelId = fbChannelId;
+  }
+
+  let updatedCount = 0;
+  for (const r of resolved) {
+    const nextTitle = r.epLabel
+      ? `${r.unifiedSeries} — ${r.epLabel}`
+      : `${r.unifiedSeries} — Tập ${r.epNum}`;
+    const nextThumb =
+      r.og.ogImage || thumbBySlug.get(r.slug) || r.row.thumbnail_url || null;
+
+    const payload: Record<string, unknown> = {
+      title: nextTitle,
+      series_name: r.unifiedSeries,
+      episode_number: r.epNum,
+      playlist_position: r.epNum,
+      thumbnail_url: nextThumb,
+      video_type: 'episode',
+    };
+    if (updatedChannelId) {
+      payload.channel_id = updatedChannelId;
+    }
+    if (r.og.ogDescription) {
+      payload.description = r.og.ogDescription;
+    }
+
+    const res = await admin
+      .from('videos')
+      .update(payload as never)
+      .eq('video_id', r.row.video_id);
+    if (!res.error) updatedCount += 1;
+  }
+
+  const uniqueSeries = Array.from(new Set(resolved.map((r) => r.unifiedSeries)));
+  const workspace = await loadWorkspaceDataForUser(auth.userId);
+
+  return NextResponse.json({
+    ok: true,
+    rescannedCount: updatedCount,
+    seriesNames: uniqueSeries,
+    summaryMessage: `Đã quét lại ${updatedCount} video và gom thành ${uniqueSeries.length} bộ phim (${uniqueSeries.slice(0, 2).join(', ')})!`,
+    channels: workspace.channels,
+    videos: workspace.videos,
+  });
+}
 
 export interface FacebookOrganizeUpdateItem {
   videoId: string;
