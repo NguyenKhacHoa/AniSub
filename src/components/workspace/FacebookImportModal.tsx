@@ -34,19 +34,64 @@ interface FacebookImportModalProps {
 
 type ModalTab = 'paste' | 'bookmarklet';
 
+interface ParsedFacebookImportItem {
+  url: string;
+  title?: string;
+  thumbnail?: string;
+  author?: string;
+  durationSeconds?: number;
+  durationText?: string;
+}
+
+interface ParsedFacebookInputResult {
+  items: ParsedFacebookImportItem[];
+  embeddedSeriesTitle?: string;
+  isClipboardPayload: boolean;
+}
+
 /**
  * Phân tích nội dung dán hàng loạt từ textarea:
- * Hỗ trợ mỗi dòng là 1 URL thuần, hoặc dạng "Tên tập | https://www.facebook.com/..."
+ * 1) Ưu tiên nhận diện chuỗi JSON dự phòng từ Bookmarklet (`ANISUB_FB_IMPORT:{...}`).
+ * 2) Nếu không, phân tích từng dòng URL thuần hoặc dạng "Mùa 1 - 4: https://www.facebook.com/...".
  */
-function parseBulkFacebookLines(
-  rawText: string,
-): Array<{ url: string; title?: string }> {
+function parseBulkFacebookInput(rawText: string): ParsedFacebookInputResult {
+  const trimmed = rawText.trim();
+  const prefixIdx = trimmed.indexOf('ANISUB_FB_IMPORT:');
+  if (prefixIdx !== -1) {
+    const jsonPart = trimmed.slice(prefixIdx + 'ANISUB_FB_IMPORT:'.length).trim();
+    try {
+      const parsed = JSON.parse(jsonPart) as
+        | { items?: ParsedFacebookImportItem[]; targetSeriesTitle?: string }
+        | ParsedFacebookImportItem[];
+      const rawItems = Array.isArray(parsed) ? parsed : parsed?.items;
+      const embeddedSeriesTitle =
+        !Array.isArray(parsed) && typeof parsed?.targetSeriesTitle === 'string'
+          ? parsed.targetSeriesTitle.trim() || undefined
+          : undefined;
+      if (Array.isArray(rawItems)) {
+        const cleanItems = rawItems.filter(
+          (it): it is ParsedFacebookImportItem =>
+            Boolean(it && typeof it.url === 'string' && it.url.trim().length > 0),
+        );
+        if (cleanItems.length > 0) {
+          return {
+            items: cleanItems,
+            embeddedSeriesTitle,
+            isClipboardPayload: true,
+          };
+        }
+      }
+    } catch {
+      // Fall back to line-by-line URL extraction below
+    }
+  }
+
   const lines = rawText
     .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean);
 
-  const items: Array<{ url: string; title?: string }> = [];
+  const items: ParsedFacebookImportItem[] = [];
   for (const line of lines) {
     const urlMatch = line.match(
       /(https?:\/\/(?:www\.|m\.|web\.)?(?:facebook\.com|fb\.watch)\/[^\s|]+)/i,
@@ -62,19 +107,17 @@ function parseBulkFacebookLines(
       title: titlePart || undefined,
     });
   }
-  return items;
+  return { items, isClipboardPayload: false };
 }
 
 /**
- * Tạo chuỗi mã JavaScript Bookmarklet gọn nhẹ để kéo thả lên thanh dấu trang trình duyệt.
- * Khi bấm trên trang Facebook, tự quét toàn bộ link /videos/, /watch/, /reel/, /posts/, /share/v/
- * kèm nội dung bài viết (`title`), ảnh bìa (`thumbnail` từ thẻ `<img>`), và tên Fanpage (`author`),
- * sau đó gửi CORS trực tiếp về `/api/videos/import-facebook` kèm toast thông báo ngay trên Facebook.
+ * Tạo chuỗi mã JavaScript Bookmarklet vượt 100% CSP (connect-src) của Facebook bằng cơ chế
+ * Direct Tab Handoff (#fb_import=...) + Clipboard Fallback (ANISUB_FB_IMPORT:...).
+ * KHÔNG gọi fetch() từ facebook.com nên không bao giờ bị lỗi "Failed to fetch".
  */
-function buildFacebookBookmarkletCode(origin: string, token: string): string {
+function buildFacebookBookmarkletCode(origin: string): string {
   const safeOrigin = JSON.stringify(origin);
-  const safeToken = JSON.stringify(token);
-  const fnBody = `(()=>{var showToast=function(msg,isErr){var el=document.createElement('div');el.textContent=msg;el.style.cssText='position:fixed;bottom:24px;right:24px;z-index:2147483647;padding:12px 16px;border-radius:12px;font:600 13px/1.4 system-ui,sans-serif;color:#fff;box-shadow:0 12px 30px rgba(0,0,0,.45);background:'+(isErr?'#e11d48':'#059669');document.body.appendChild(el);setTimeout(function(){el.remove();},5000);};Array.from(document.querySelectorAll('div[role="button"],span[role="button"]')).forEach(function(b){var txt=(b.textContent||'').trim().toLowerCase();if(txt==='xem thêm'||txt==='see more'){try{b.click();}catch(e){}}});setTimeout(function(){var pageAuthor=(document.querySelector('h1')&&document.querySelector('h1').textContent||'').replace(/\\s+/g,' ').trim()||document.title.replace(/\\s*\\|\\s*Facebook$/i,'').trim();var readDur=function(root){var v=root&&root.querySelector('video');if(v&&v.duration&&isFinite(v.duration)&&v.duration>10)return{durationSeconds:Math.floor(v.duration)};var txt=(root&&root.textContent||'');var m=txt.match(/\\b(\\d{1,2}:\\d{2}(?::\\d{2})?)\\b/);return m?{durationText:m[1]}:{};};var anchors=Array.from(document.querySelectorAll('a[href*="/videos/"],a[href*="/watch/"],a[href*="/reel/"],a[href*="/posts/"],a[href*="/share/v/"]'));var seen=new Set();var items=[];anchors.forEach(function(a){try{var href=a.href;if(!href||seen.has(href))return;seen.add(href);var card=a.closest('[role="article"]')||a.closest('div[data-pagelet]')||a.parentElement;var t=(a.getAttribute('aria-label')||a.textContent||'').replace(/\\s+/g,' ').trim();if(!t||t.length<4){t=(card&&card.textContent||'').replace(/\\s+/g,' ').trim().slice(0,220);}var imgEl=(a.querySelector('img')||(card&&card.querySelector('img[src*="fbcdn"],img[src*="scontent"]')));var thumb=(imgEl&&imgEl.src&&imgEl.src.indexOf('http')===0)?imgEl.src:'';var authorEl=card&&card.querySelector('h2,h3,strong');var author=(authorEl&&authorEl.textContent||'').replace(/\\s+/g,' ').trim()||pageAuthor;var dur=readDur(card||a);items.push(Object.assign({url:href,title:t.slice(0,220),thumbnail:thumb,author:author.slice(0,80)},dur));}catch(e){}});if(items.length===0&&/(videos|watch|reel|posts|share\\/v)/.test(location.href)){var ogImg=document.querySelector('meta[property="og:image"]');var mainCap=(document.querySelector('[data-ad-preview="message"]')&&document.querySelector('[data-ad-preview="message"]').textContent||document.title).replace(/\\s*\\|\\s*Facebook$/i,'').replace(/\\s+/g,' ').trim();var durMain=readDur(document);items.push(Object.assign({url:location.href,title:mainCap.slice(0,220),thumbnail:(ogImg&&ogImg.content)||'',author:pageAuthor},durMain));}if(!items.length){showToast('AniSub: Không tìm thấy link video Facebook nào trên trang này.',true);return;}var series=window.prompt('AniSub tìm thấy '+items.length+' video Facebook.\\nBỏ trống để AniSub tự nhận diện tên phim & gom tập (hoặc nhập tên bộ phim để ghi đè):','');if(series===null)return;showToast('AniSub: Đang gửi '+items.length+' video & tự động lấy ảnh bìa...',false);fetch(${safeOrigin}+'/api/videos/import-facebook',{method:'POST',headers:{'Content-Type':'application/json','Authorization':'Bearer '+${safeToken}},body:JSON.stringify({items:items,targetSeriesTitle:series.trim()||undefined})}).then(function(r){return r.json().then(function(d){return{ok:r.ok,d:d};});}).then(function(res){if(!res.ok){showToast('AniSub lỗi: '+(res.d&&res.d.error||'Không thể nhập'),true);}else{showToast(res.d&&res.d.summaryMessage||'AniSub: Đã nhập thành công '+(res.d.importedCount||items.length)+' tập từ Facebook!',false);}}).catch(function(err){showToast('AniSub lỗi kết nối: '+(err&&err.message||err),true);});},180);})();`;
+  const fnBody = `(()=>{var showToast=function(msg,isErr){var el=document.createElement('div');el.textContent=msg;el.style.cssText='position:fixed;bottom:24px;right:24px;z-index:2147483647;max-width:380px;padding:12px 16px;border-radius:12px;font:600 13px/1.4 system-ui,sans-serif;color:#fff;box-shadow:0 12px 30px rgba(0,0,0,.45);background:'+(isErr?'#e11d48':'#059669');document.body.appendChild(el);setTimeout(function(){el.remove();},6000);};Array.from(document.querySelectorAll('div[role="button"],span[role="button"]')).forEach(function(b){var txt=(b.textContent||'').trim().toLowerCase();if(txt==='xem thêm'||txt==='see more'){try{b.click();}catch(e){}}});setTimeout(function(){var cleanUrl=function(u){try{var p=new URL(u,location.origin);var keepV=p.searchParams.get('v');p.search='';if(keepV)p.searchParams.set('v',keepV);p.hash='';return p.toString();}catch(e){return u;}};var pageAuthor=(document.querySelector('h1')&&document.querySelector('h1').textContent||'').replace(/\\s+/g,' ').trim()||document.title.replace(/\\s*\\|\\s*Facebook$/i,'').trim();var readDur=function(root){var v=root&&root.querySelector('video');if(v&&v.duration&&isFinite(v.duration)&&v.duration>10)return{durationSeconds:Math.floor(v.duration)};var txt=(root&&root.textContent||'');var m=txt.match(/\\b(\\d{1,2}:\\d{2}(?::\\d{2})?)\\b/);return m?{durationText:m[1]}:{};};var seen=new Set();var items=[];if(/(videos|watch|reel|posts|share\\/v)/i.test(location.href)){var cur=cleanUrl(location.href);seen.add(cur);var ogImg=document.querySelector('meta[property="og:image"]');var mainCap=(document.querySelector('[data-ad-preview="message"]')&&document.querySelector('[data-ad-preview="message"]').textContent||document.title).replace(/\\s*\\|\\s*Facebook$/i,'').replace(/\\s+/g,' ').trim();var durMain=readDur(document);items.push(Object.assign({url:cur,title:mainCap.slice(0,220),thumbnail:(ogImg&&ogImg.content)||'',author:pageAuthor.slice(0,80)},durMain));}var anchors=Array.from(document.querySelectorAll('a[href*="/videos/"],a[href*="/watch/"],a[href*="/reel/"],a[href*="/posts/"],a[href*="/share/v/"]'));anchors.forEach(function(a){try{var href=cleanUrl(a.href);if(!href||seen.has(href))return;seen.add(href);var card=a.closest('[role="article"]')||a.closest('div[data-pagelet]')||a.parentElement;var t=(a.getAttribute('aria-label')||a.textContent||'').replace(/\\s+/g,' ').trim();if(!t||t.length<4){t=(card&&card.textContent||'').replace(/\\s+/g,' ').trim().slice(0,220);}var imgEl=(a.querySelector('img')||(card&&card.querySelector('img[src*="fbcdn"],img[src*="scontent"]')));var thumb=(imgEl&&imgEl.src&&imgEl.src.indexOf('http')===0)?imgEl.src:'';var authorEl=card&&card.querySelector('h2,h3,strong');var author=(authorEl&&authorEl.textContent||'').replace(/\\s+/g,' ').trim()||pageAuthor;var dur=readDur(card||a);items.push(Object.assign({url:href,title:t.slice(0,220),thumbnail:thumb,author:author.slice(0,80)},dur));}catch(e){}});if(!items.length){showToast('AniSub: Không tìm thấy link video Facebook nào trên trang này.',true);return;}var series=window.prompt('AniSub tìm thấy '+items.length+' video Facebook.\\nBỏ trống để AniSub tự nhận diện tên phim & gom tập (hoặc nhập tên bộ phim để ghi đè):','');if(series===null)return;var payload={items:items,targetSeriesTitle:series.trim()||undefined};var jsonStr=JSON.stringify(payload);var clipText='ANISUB_FB_IMPORT:'+jsonStr;try{if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(clipText).catch(function(){});}}catch(e){}var enc=encodeURIComponent(jsonStr);var targetUrl=enc.length<6000?(${safeOrigin}+'/#fb_import='+enc):(${safeOrigin}+'/#fb_import_clipboard=1');var win=window.open(targetUrl,'_blank');if(!win){showToast('AniSub: Trình duyệt chặn mở tab mới! Đã sao chép '+items.length+' video vào Clipboard — hãy mở AniSub và dán (Ctrl+V) vào + Nhập Link FB.',true);return;}if(enc.length<6000){showToast('AniSub: Đã chuyển '+items.length+' video sang tab AniSub để tự động lưu & gom bộ!',false);}else{showToast('AniSub: Lô '+items.length+' video đã được sao chép vào Clipboard — dán (Ctrl+V) vào ô Nhập Link FB ở tab vừa mở!',false);}},180);})();`;
   return `javascript:${encodeURIComponent(fnBody)}`;
 }
 
@@ -102,8 +145,6 @@ export function FacebookImportModal({
   const [selectedCategory, setSelectedCategory] = useState('');
   const [isImporting, setIsImporting] = useState(false);
 
-  const [bookmarkletToken, setBookmarkletToken] = useState<string | null>(null);
-  const [isLoadingToken, setIsLoadingToken] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const bookmarkletAnchorRef = useRef<HTMLAnchorElement>(null);
 
@@ -116,36 +157,16 @@ export function FacebookImportModal({
     return () => window.removeEventListener('keydown', handleEsc);
   }, [open, onClose]);
 
-  const handleSelectBookmarkletTab = async () => {
-    setActiveTab('bookmarklet');
-    if (bookmarkletToken || isLoadingToken) return;
-    setIsLoadingToken(true);
-    try {
-      const res = await fetch('/api/videos/import-facebook', {
-        cache: 'no-store',
-      });
-      const data = (await res.json().catch(() => ({}))) as { token?: string };
-      if (data.token) {
-        setBookmarkletToken(data.token);
-      } else {
-        toast.error('Không thể khởi tạo mã Bookmarklet.');
-      }
-    } catch {
-      toast.error('Không thể khởi tạo mã Bookmarklet.');
-    } finally {
-      setIsLoadingToken(false);
-    }
-  };
-
-  const parsedItems = useMemo(
-    () => parseBulkFacebookLines(rawUrlsText),
+  const parsedInput = useMemo(
+    () => parseBulkFacebookInput(rawUrlsText),
     [rawUrlsText],
   );
+  const parsedItems = parsedInput.items;
 
   const bookmarkletHref = useMemo(() => {
-    if (!bookmarkletToken || typeof window === 'undefined') return '';
-    return buildFacebookBookmarkletCode(window.location.origin, bookmarkletToken);
-  }, [bookmarkletToken]);
+    if (typeof window === 'undefined') return '';
+    return buildFacebookBookmarkletCode(window.location.origin);
+  }, []);
 
   // Gán thuộc tính href javascript:... qua DOM ref để tránh cảnh báo bảo mật tĩnh của React
   useEffect(() => {
@@ -162,12 +183,14 @@ export function FacebookImportModal({
 
     setIsImporting(true);
     try {
+      const effectiveSeriesTitle =
+        targetSeriesTitle.trim() || parsedInput.embeddedSeriesTitle || undefined;
       const res = await fetch('/api/videos/import-facebook', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           items: parsedItems,
-          targetSeriesTitle: targetSeriesTitle.trim() || undefined,
+          targetSeriesTitle: effectiveSeriesTitle,
           category: selectedCategory || undefined,
         }),
       });
@@ -270,7 +293,7 @@ export function FacebookImportModal({
           </button>
           <button
             type="button"
-            onClick={() => void handleSelectBookmarkletTab()}
+            onClick={() => setActiveTab('bookmarklet')}
             className={`inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition-colors cursor-pointer ${
               activeTab === 'bookmarklet'
                 ? 'bg-[var(--accent-primary)] text-[var(--accent-foreground)]'
@@ -287,12 +310,20 @@ export function FacebookImportModal({
           <form onSubmit={handleBulkImport} className="flex flex-col gap-3.5 p-5">
             {/* Ô Dán danh sách link Facebook đặt lên ĐẦU TIÊN và nổi bật nhất */}
             <div>
-              <div className="mb-1.5 flex items-center justify-between">
+              <div className="mb-1.5 flex items-center justify-between gap-2">
                 <label className="text-xs font-semibold text-[var(--text-primary)]">
-                  Dán danh sách link video Facebook (mỗi dòng 1 link)
+                  Dán danh sách link video FB hoặc mã ANISUB_FB_IMPORT
                 </label>
                 <span className="text-[11px] tabular-nums text-[var(--text-secondary)]">
-                  Đã nhận diện: <strong>{parsedItems.length}</strong> link hợp lệ
+                  {parsedInput.isClipboardPayload ? (
+                    <span className="font-semibold text-emerald-500">
+                      Đã nhận gói Bookmarklet ({parsedItems.length} video)
+                    </span>
+                  ) : (
+                    <>
+                      Đã nhận diện: <strong>{parsedItems.length}</strong> link hợp lệ
+                    </>
+                  )}
                 </span>
               </div>
               <textarea
@@ -301,7 +332,7 @@ export function FacebookImportModal({
                 value={rawUrlsText}
                 onChange={(e) => setRawUrlsText(e.target.value)}
                 disabled={isImporting}
-                placeholder={`Chỉ cần dán link Facebook (/videos/, /watch/, /reel/, /share/v/, fb.watch):\nhttps://www.facebook.com/fanpage/videos/123456789\nhttps://www.facebook.com/watch/?v=987654321\n(Hoặc dán kèm nhãn như "Mùa 1 - 4: https://...")`}
+                placeholder={`Chỉ cần dán link Facebook (/videos/, /watch/, /reel/, /share/v/, fb.watch):\nhttps://www.facebook.com/fanpage/videos/123456789\nhttps://www.facebook.com/watch/?v=987654321\n(Hoặc dán trực tiếp chuỗi ANISUB_FB_IMPORT:... từ Bookmarklet)`}
                 className="w-full resize-none rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 text-xs leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] outline-none focus:border-[var(--accent-primary)] disabled:opacity-60"
               />
             </div>
@@ -390,45 +421,36 @@ export function FacebookImportModal({
               </p>
 
               <div className="mt-3 flex flex-wrap items-center gap-2.5">
-                {isLoadingToken ? (
-                  <span className="inline-flex h-10 items-center gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-4 text-xs text-[var(--text-secondary)]">
-                    <Loader2 className="size-3.5 animate-spin" />
-                    <span>Đang tạo nút Bookmarklet cá nhân...</span>
-                  </span>
-                ) : (
-                  <>
-                    <a
-                      ref={bookmarkletAnchorRef}
-                      href="#bookmarklet"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        toast.info(
-                          'Hãy giữ chuột và kéo nút này thả lên Thanh Dấu Trang (Ctrl+Shift+B để hiện thanh dấu trang).',
-                        );
-                      }}
-                      draggable
-                      className="inline-flex h-10 items-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 text-xs font-semibold text-[var(--accent-foreground)] shadow-sm transition-opacity hover:opacity-90 cursor-grab active:cursor-grabbing"
-                    >
-                      <Sparkles className="size-3.5" />
-                      <span>📥 Quét FB -&gt; AniSub</span>
-                    </a>
+                <a
+                  ref={bookmarkletAnchorRef}
+                  href="#bookmarklet"
+                  onClick={(e) => {
+                    e.preventDefault();
+                    toast.info(
+                      'Hãy giữ chuột và kéo nút này thả lên Thanh Dấu Trang (Ctrl+Shift+B để hiện thanh dấu trang).',
+                    );
+                  }}
+                  draggable
+                  className="inline-flex h-10 items-center gap-2 rounded-xl bg-[var(--accent-primary)] px-4 text-xs font-semibold text-[var(--accent-foreground)] shadow-sm transition-opacity hover:opacity-90 cursor-grab active:cursor-grabbing"
+                >
+                  <Sparkles className="size-3.5" />
+                  <span>📥 Quét FB -&gt; AniSub</span>
+                </a>
 
-                    <Button
-                      type="button"
-                      variant="outline"
-                      onClick={() => void handleCopyBookmarklet()}
-                      disabled={!bookmarkletHref}
-                      className="h-10 rounded-xl border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs text-[var(--text-primary)] cursor-pointer"
-                    >
-                      {copiedCode ? (
-                        <Check className="mr-1.5 size-3.5 text-emerald-500" />
-                      ) : (
-                        <Copy className="mr-1.5 size-3.5" />
-                      )}
-                      <span>{copiedCode ? 'Đã sao chép' : 'Sao chép mã'}</span>
-                    </Button>
-                  </>
-                )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => void handleCopyBookmarklet()}
+                  disabled={!bookmarkletHref}
+                  className="h-10 rounded-xl border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs text-[var(--text-primary)] cursor-pointer"
+                >
+                  {copiedCode ? (
+                    <Check className="mr-1.5 size-3.5 text-emerald-500" />
+                  ) : (
+                    <Copy className="mr-1.5 size-3.5" />
+                  )}
+                  <span>{copiedCode ? 'Đã sao chép' : 'Sao chép mã'}</span>
+                </Button>
               </div>
             </div>
 
@@ -436,15 +458,15 @@ export function FacebookImportModal({
               <li>
                 <strong className="text-[var(--text-primary)]">Bước 1:</strong>{' '}
                 Nhấn <kbd className="rounded border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-1.5 py-0.5 font-mono text-[11px]">Ctrl + Shift + B</kbd> để hiện Thanh Dấu Trang, sau đó kéo nút{' '}
-                <strong className="text-[var(--text-primary)]">📥 Quét FB -&gt; AniSub</strong> thả lên đó.
+                <strong className="text-[var(--text-primary)]">📥 Quét FB -&gt; AniSub</strong> thả lên đó (nếu đã kéo bản cũ, hãy xóa bản cũ và kéo lại bản mới này).
               </li>
               <li>
                 <strong className="text-[var(--text-primary)]">Bước 2:</strong>{' '}
-                Mở tab Fanpage / Playlist video trên Facebook (cuộn qua các tập bạn muốn lấy).
+                Mở tab Reel / Watch / Fanpage video trên Facebook (cuộn qua các tập bạn muốn lấy).
               </li>
               <li>
                 <strong className="text-[var(--text-primary)]">Bước 3:</strong>{' '}
-                Bấm vào dấu trang <strong className="text-[var(--text-primary)]">📥 Quét FB -&gt; AniSub</strong> — toàn bộ link tập phim sẽ tự động gửi thẳng về AniSub kèm thông báo ngay trên trang Facebook.
+                Bấm vào dấu trang <strong className="text-[var(--text-primary)]">📥 Quét FB -&gt; AniSub</strong> — AniSub sẽ tự mở tab <strong className="text-[var(--text-primary)]">Kho Phim FB</strong> và tự động lưu toàn bộ tập phim qua <code className="rounded bg-[var(--bg-canvas)] px-1 py-0.5 text-[11px]">#fb_import</code> (vượt 100% CSP Facebook, đồng thời tự sao chép dự phòng vào Clipboard nếu lô phim quá lớn).
               </li>
             </ol>
           </div>

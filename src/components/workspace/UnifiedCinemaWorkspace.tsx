@@ -317,6 +317,154 @@ export function UnifiedCinemaWorkspace({
   const [isFbImportOpen, setIsFbImportOpen] = useState(false);
   const [isFbOrganizerOpen, setIsFbOrganizerOpen] = useState(false);
   const [fbImportDefaultSeries, setFbImportDefaultSeries] = useState('');
+  const processingFbHashRef = useRef(false);
+
+  // Tự động nhận dữ liệu từ Bookmarklet qua Direct Tab Handoff (`#fb_import=...`) hoặc Clipboard Fallback (`#fb_import_clipboard=1`)
+  useEffect(() => {
+    async function consumeFacebookHashHandoff() {
+      if (typeof window === 'undefined') return;
+      const hash = window.location.hash || '';
+      if (
+        !hash.startsWith('#fb_import=') &&
+        !hash.startsWith('#fb_import_clipboard=')
+      ) {
+        return;
+      }
+      if (processingFbHashRef.current) return;
+      processingFbHashRef.current = true;
+
+      // Xóa sạch hash trên thanh địa chỉ ngay lập tức để tránh chạy lại khi F5
+      try {
+        window.history.replaceState(
+          null,
+          '',
+          window.location.pathname + window.location.search,
+        );
+      } catch {
+        // Ignore history error
+      }
+
+      setViewMode('facebook');
+
+      if (hash.startsWith('#fb_import_clipboard=')) {
+        setFbImportDefaultSeries('');
+        setIsFbImportOpen(true);
+        toast.info(
+          'Lô video Facebook lớn đã được sao chép vào Clipboard — hãy bấm Ctrl+V vào ô bên dưới để nhập ngay!',
+          { duration: 6000 },
+        );
+        processingFbHashRef.current = false;
+        return;
+      }
+
+      const rawEncoded = hash.slice('#fb_import='.length);
+      if (!rawEncoded) {
+        processingFbHashRef.current = false;
+        return;
+      }
+
+      let items: Array<{
+        url: string;
+        title?: string;
+        thumbnail?: string;
+        author?: string;
+        durationSeconds?: number;
+        durationText?: string;
+      }> = [];
+      let targetSeriesTitle: string | undefined;
+
+      try {
+        const parsed = JSON.parse(decodeURIComponent(rawEncoded)) as
+          | {
+              items?: typeof items;
+              targetSeriesTitle?: string;
+            }
+          | typeof items;
+        if (Array.isArray(parsed)) {
+          items = parsed;
+        } else if (parsed && Array.isArray(parsed.items)) {
+          items = parsed.items;
+          if (typeof parsed.targetSeriesTitle === 'string') {
+            targetSeriesTitle = parsed.targetSeriesTitle.trim() || undefined;
+          }
+        }
+      } catch {
+        toast.error(
+          'Dữ liệu từ Bookmarklet không hợp lệ. Bạn có thể dán (Ctrl+V) vào nút + Nhập Link FB.',
+        );
+        processingFbHashRef.current = false;
+        return;
+      }
+
+      if (items.length === 0) {
+        processingFbHashRef.current = false;
+        return;
+      }
+
+      const loadingToastId = toast.loading(
+        `Đang nhận ${items.length} video từ Facebook và tự động gom bộ...`,
+      );
+
+      try {
+        const res = await fetch('/api/videos/import-facebook', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ items, targetSeriesTitle }),
+        });
+        const payload = (await res.json().catch(() => ({}))) as {
+          importedCount?: number;
+          seriesTitles?: string[];
+          summaryMessage?: string;
+          warning?: string | null;
+          channels?: ChannelWithSelection[];
+          videos?: CinemaVideoItem[];
+          error?: string;
+        };
+
+        toast.dismiss(loadingToastId);
+
+        if (!res.ok) {
+          toast.error(
+            payload.error || 'Không thể lưu video từ Bookmarklet Facebook.',
+          );
+          return;
+        }
+
+        if (Array.isArray(payload.channels)) setChannels(payload.channels);
+        if (Array.isArray(payload.videos)) setAllVideos(payload.videos);
+
+        if (payload.warning) {
+          toast.warning(payload.warning);
+        } else {
+          const count = payload.importedCount ?? items.length;
+          const mainSeries = payload.seriesTitles?.[0];
+          toast.success(
+            payload.summaryMessage ||
+              (mainSeries
+                ? `Đã nhận ${count} phần từ Facebook và tự động gom vào bộ "${mainSeries}"!`
+                : `Đã nhận ${count} video từ Facebook vào Kho Phim FB!`),
+            { duration: 6000 },
+          );
+        }
+      } catch {
+        toast.dismiss(loadingToastId);
+        toast.error('Lỗi kết nối khi lưu video từ Facebook.');
+      } finally {
+        processingFbHashRef.current = false;
+      }
+    }
+
+    void consumeFacebookHashHandoff();
+    const onHashOrFocus = () => {
+      void consumeFacebookHashHandoff();
+    };
+    window.addEventListener('hashchange', onHashOrFocus);
+    window.addEventListener('focus', onHashOrFocus);
+    return () => {
+      window.removeEventListener('hashchange', onHashOrFocus);
+      window.removeEventListener('focus', onHashOrFocus);
+    };
+  }, []);
 
   // Khôi phục Hàng đợi phát tức thì (`watchQueue`) từ sessionStorage
   useEffect(() => {
