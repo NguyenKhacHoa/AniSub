@@ -20,7 +20,11 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
-import { parseEpisodeInfo } from '@/lib/series-parser';
+import {
+  FACEBOOK_UNGROUPED_SERIES_TITLE,
+  groupFacebookVideosIntoSeries,
+  parseEpisodeInfo,
+} from '@/lib/series-parser';
 import type {
   ChannelWithSelection,
   CinemaVideoItem,
@@ -67,7 +71,7 @@ interface DraftVideoItem {
   deleted: boolean;
 }
 
-const UNGROUPED_SERIES_KEY = 'Chưa gom bộ (Video lẻ)';
+const UNGROUPED_SERIES_KEY = FACEBOOK_UNGROUPED_SERIES_TITLE;
 
 export function FacebookSeriesOrganizer({
   open,
@@ -89,40 +93,50 @@ export function FacebookSeriesOrganizer({
   const [newSeriesThumb, setNewSeriesThumb] = useState('');
   const [isRescanning, setIsRescanning] = useState(false);
 
-  // Đồng bộ bản nháp khi modal mở (khởi tạo qua hàm reset khi nhấn mở)
+  // SINGLE SOURCE OF TRUTH: dùng chung `groupFacebookVideosIntoSeries` với Sảnh Kho Phim FB
+  // để số bộ và danh sách tập trong Modal khớp 100% với ngoài Sảnh.
   const buildInitialDrafts = (videos: CinemaVideoItem[]): DraftVideoItem[] => {
-    const sorted = [...videos].sort((a, b) => {
-      const epA = a.episode_number ?? a.playlist_position ?? 99999;
-      const epB = b.episode_number ?? b.playlist_position ?? 99999;
-      if (epA !== epB) return epA - epB;
-      return (
-        new Date(a.published_at).getTime() - new Date(b.published_at).getTime()
-      );
-    });
-    return sorted.map((v, idx) => {
-      const parsedEp = parseEpisodeInfo(v.title, v.episode_number);
-      const savedLabel =
-        v.episode_label?.trim() ||
-        (parsedEp.hasExplicitMarker ? parsedEp.episodeLabel : '') ||
-        `Tập ${v.episode_number ?? idx + 1}`;
-      return {
-        videoId: v.video_id,
-        title: v.title,
-        seriesName: v.series_name?.trim() || UNGROUPED_SERIES_KEY,
-        episodeNumber: v.episode_number,
-        episodeLabel: savedLabel,
-        playlistPosition: v.playlist_position ?? idx + 1,
-        category: v.detected_genre?.trim() || '',
-        channelTitle:
-          v.channel_title &&
-          !/^(?:\(\d+\)\s*)?facebook$/i.test(v.channel_title.trim())
-            ? v.channel_title.trim()
-            : '',
-        thumbnailUrl: v.thumbnail_url?.trim() || '',
-        mergeWithYoutube: v.merge_with_youtube === true,
-        deleted: false,
-      };
-    });
+    const groups = groupFacebookVideosIntoSeries(videos);
+    const result: DraftVideoItem[] = [];
+    for (const group of groups) {
+      const sortedAsc = [...group.episodes].reverse();
+      sortedAsc.forEach((ep, idx) => {
+        const v = ep.video;
+        const parsedEp = parseEpisodeInfo(v.title, v.episode_number);
+        const savedLabel =
+          v.episode_label?.trim() ||
+          ep.episodeLabel ||
+          (parsedEp.hasExplicitMarker ? parsedEp.episodeLabel : '') ||
+          `Tập ${v.episode_number ?? idx + 1}`;
+        const cleanGroupTitle = group.seriesTitle.trim().replace(/\s+/g, ' ');
+        result.push({
+          videoId: v.video_id,
+          title: v.title,
+          seriesName: cleanGroupTitle || UNGROUPED_SERIES_KEY,
+          episodeNumber: v.episode_number,
+          episodeLabel: savedLabel,
+          playlistPosition: v.playlist_position ?? idx + 1,
+          category:
+            v.detected_genre?.trim() ||
+            (group.detectedGenre !== 'Chung' ? group.detectedGenre : ''),
+          channelTitle:
+            v.channel_title &&
+            !/^(?:\(\d+\)\s*)?facebook$/i.test(v.channel_title.trim())
+              ? v.channel_title.trim()
+              : group.channelTitle &&
+                  !/^(?:\(\d+\)\s*)?facebook(?:\s*video)?$/i.test(
+                    group.channelTitle.trim(),
+                  )
+                ? group.channelTitle.trim()
+                : '',
+          thumbnailUrl:
+            v.thumbnail_url?.trim() || group.coverThumbnailUrl?.trim() || '',
+          mergeWithYoutube: v.merge_with_youtube === true,
+          deleted: false,
+        });
+      });
+    }
+    return result;
   };
 
   useEffect(() => {
@@ -409,7 +423,9 @@ export function FacebookSeriesOrganizer({
       .map((d) => ({
         videoId: d.videoId,
         seriesName:
-          d.seriesName === UNGROUPED_SERIES_KEY ? null : d.seriesName.trim(),
+          d.seriesName === UNGROUPED_SERIES_KEY
+            ? null
+            : d.seriesName.trim().replace(/\s+/g, ' '),
         episodeNumber: d.episodeNumber,
         episodeLabel: d.episodeLabel.trim() || null,
         playlistPosition: d.playlistPosition,

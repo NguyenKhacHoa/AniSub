@@ -1076,3 +1076,229 @@ export function groupVideosIntoSeries(
 
   return groups;
 }
+
+export const FACEBOOK_UNGROUPED_SERIES_TITLE = 'Chưa gom bộ (Video lẻ)';
+
+/**
+ * Khóa chuẩn hóa duy nhất cho tên bộ phim Facebook:
+ * `.trim().toLowerCase().replace(/\s+/g, ' ')` kết hợp bỏ dấu & ký tự đặc biệt thừa (`normalizeSeriesSlug`)
+ * để 100% tập có khoảng trắng thừa hoặc lệch hoa/thường luôn rơi vào đúng 1 bộ duy nhất.
+ */
+export function normalizeFacebookSeriesKey(
+  seriesTitle: string | null | undefined,
+): string {
+  const collapsed = (seriesTitle ?? '').trim().replace(/\s+/g, ' ');
+  if (!collapsed) return 'chua-gom-bo-video-le';
+  return normalizeSeriesSlug(collapsed) || collapsed.toLowerCase();
+}
+
+/**
+ * SINGLE SOURCE OF TRUTH cho Kho Phim FB — dùng chung cho CẢ Sảnh `UnifiedCinemaWorkspace` LẪN Modal `FacebookSeriesOrganizer`.
+ * - Gom nhóm DUY NHẤT theo `normalizeFacebookSeriesKey(series_name)` (chỉ fallback sang `cleanSeriesTitleFromMetadata(title)` nếu `series_name` trống).
+ * - TUYỆT ĐỐI không tách đôi theo `channel_id`, `channel_title`, `category` hay khoảng trắng thừa cuối chuỗi.
+ * - Đảm bảo số bộ và danh sách tập ngoài sảnh luôn khớp 100% với Modal Quản lý Bộ & Tập.
+ */
+export function groupFacebookVideosIntoSeries(
+  videos: CinemaVideoItem[],
+  nowMs: number = Date.now(),
+): SeriesGroup[] {
+  const fbVideos = videos.filter(
+    (v) =>
+      !v.is_unavailable &&
+      (v.source_platform === 'facebook' || v.video_id.startsWith('fb_')),
+  );
+
+  interface FbBucket {
+    canonicalTitle: string;
+    items: SeriesEpisodeItem[];
+    videoIds: Set<string>;
+  }
+
+  const buckets = new Map<string, FbBucket>();
+
+  for (const video of fbVideos) {
+    const rawSeriesName = (video.series_name ?? '').trim().replace(/\s+/g, ' ');
+    const fallbackFromTitle = rawSeriesName
+      ? ''
+      : cleanSeriesTitleFromMetadata(video.title || '').trim().replace(/\s+/g, ' ');
+    const resolvedTitle =
+      rawSeriesName || fallbackFromTitle || FACEBOOK_UNGROUPED_SERIES_TITLE;
+
+    const normKey = normalizeFacebookSeriesKey(resolvedTitle);
+    const seriesKey = `fb::${normKey}`;
+
+    const parsed = parseEpisodeInfo(video.title, video.episode_number);
+    const publishedMs = new Date(video.published_at).getTime();
+    const isNew =
+      Number.isFinite(publishedMs) && nowMs - publishedMs <= FORTY_EIGHT_HOURS_MS;
+    const duration = video.duration_seconds;
+    const progressRatio = duration > 0 ? video.progress_seconds / duration : 0;
+    const isWatched = video.is_completed || progressRatio >= 0.9;
+    const isInProgress = !isWatched && video.progress_seconds > 15;
+
+    const explicitLabel = video.episode_label?.trim();
+    const episodeLabel = explicitLabel
+      ? explicitLabel
+      : parsed.hasExplicitMarker
+        ? parsed.episodeLabel
+        : `Tập ${video.episode_number ?? video.playlist_position ?? 1}`;
+
+    const sortNum =
+      video.episode_number ??
+      (parsed.episodeSortNumber > 0
+        ? parsed.episodeSortNumber
+        : video.playlist_position ?? 0);
+
+    const epItem: SeriesEpisodeItem = {
+      video,
+      episodeLabel,
+      episodeSortNumber: sortNum,
+      seasonNumber: parsed.seasonNumber,
+      isNew,
+      isWatched,
+      isInProgress,
+    };
+
+    let bucket = buckets.get(seriesKey);
+    if (!bucket) {
+      bucket = {
+        canonicalTitle: resolvedTitle,
+        items: [],
+        videoIds: new Set<string>(),
+      };
+      buckets.set(seriesKey, bucket);
+    } else if (
+      bucket.canonicalTitle === FACEBOOK_UNGROUPED_SERIES_TITLE &&
+      resolvedTitle !== FACEBOOK_UNGROUPED_SERIES_TITLE
+    ) {
+      bucket.canonicalTitle = resolvedTitle;
+    }
+
+    if (!bucket.videoIds.has(video.video_id)) {
+      bucket.videoIds.add(video.video_id);
+      bucket.items.push(epItem);
+    }
+  }
+
+  const isJunkChannel = (name: string | null | undefined) => {
+    const s = (name ?? '').trim();
+    return (
+      !s ||
+      /^(?:\(\d+\)\s*)?facebook(?:\s*video|\s*imports?)?$/i.test(s) ||
+      /^(?:đoạn\s*chat|watch|reels?)$/i.test(s)
+    );
+  };
+
+  const groups: SeriesGroup[] = [];
+
+  for (const [seriesKey, bucket] of buckets.entries()) {
+    if (bucket.items.length === 0) continue;
+
+    // Sắp xếp giảm dần theo episodeSortNumber / playlist_position để khớp quy ước `episodes` của SeriesGroup
+    const sortedDesc = [...bucket.items].sort((a, b) => {
+      if (a.episodeSortNumber !== b.episodeSortNumber) {
+        return b.episodeSortNumber - a.episodeSortNumber;
+      }
+      const posA = a.video.playlist_position ?? 0;
+      const posB = b.video.playlist_position ?? 0;
+      if (posA !== posB) return posB - posA;
+      return (
+        new Date(b.video.published_at).getTime() -
+        new Date(a.video.published_at).getTime()
+      );
+    });
+
+    const latestEpisode = sortedDesc[0];
+    const latestByDate = [...sortedDesc].sort(
+      (a, b) =>
+        new Date(b.video.published_at).getTime() -
+        new Date(a.video.published_at).getTime(),
+    )[0];
+
+    const bestChannelEp =
+      (!isJunkChannel(latestEpisode.video.channel_title)
+        ? latestEpisode
+        : sortedDesc.find((ep) => !isJunkChannel(ep.video.channel_title))) ??
+      latestEpisode;
+
+    const genreCounts = new Map<string, number>();
+    for (const ep of sortedDesc) {
+      const g = (ep.video.detected_genre ?? '').trim();
+      if (g && g.toLowerCase() !== 'chung') {
+        genreCounts.set(g, (genreCounts.get(g) ?? 0) + 1);
+      }
+    }
+    const bestGenre =
+      genreCounts.size > 0
+        ? (Array.from(genreCounts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ??
+          latestEpisode.video.detected_genre)
+        : latestEpisode.video.detected_genre;
+
+    const coverThumbnailUrl =
+      latestEpisode.video.thumbnail_url ||
+      sortedDesc.find((ep) => Boolean(ep.video.thumbnail_url))?.video
+        .thumbnail_url ||
+      null;
+
+    const totalViews = sortedDesc.reduce(
+      (sum, ep) => sum + (ep.video.view_count ?? 0),
+      0,
+    );
+
+    const watchedEpisodes = sortedDesc
+      .filter((ep) => ep.video.last_watched_at || ep.isWatched || ep.isInProgress)
+      .sort((a, b) => {
+        const tA = a.video.last_watched_at
+          ? new Date(a.video.last_watched_at).getTime()
+          : 0;
+        const tB = b.video.last_watched_at
+          ? new Date(b.video.last_watched_at).getTime()
+          : 0;
+        if (tA !== tB) return tB - tA;
+        return b.episodeSortNumber - a.episodeSortNumber;
+      });
+    const lastWatchedEpisode = watchedEpisodes[0] ?? null;
+
+    const inProgressEp = sortedDesc.find((ep) => ep.isInProgress);
+    let recommendedEpisode = latestEpisode;
+    if (inProgressEp) {
+      recommendedEpisode = inProgressEp;
+    } else if (lastWatchedEpisode && lastWatchedEpisode.isWatched) {
+      const sortedAsc = [...sortedDesc].reverse();
+      const watchedIdx = sortedAsc.findIndex(
+        (ep) => ep.video.video_id === lastWatchedEpisode.video.video_id,
+      );
+      if (watchedIdx >= 0 && watchedIdx + 1 < sortedAsc.length) {
+        recommendedEpisode = sortedAsc[watchedIdx + 1];
+      }
+    }
+
+    groups.push({
+      seriesKey,
+      youtubePlaylistId: null,
+      seriesTitle: bucket.canonicalTitle,
+      channelId: bestChannelEp.video.channel_id,
+      channelTitle: bestChannelEp.video.channel_title || 'Facebook Video',
+      detectedGenre: resolvePrimaryGenre(bestGenre),
+      coverThumbnailUrl,
+      totalEpisodes: sortedDesc.length,
+      totalViews,
+      hotBadge: null,
+      hotScore: 0,
+      latestEpisode,
+      latestPublishedAt: latestByDate.video.published_at,
+      episodes: sortedDesc,
+      hasNewEpisode: latestByDate.isNew,
+      lastWatchedEpisode,
+      recommendedEpisode,
+    });
+  }
+
+  groups.sort(
+    (a, b) =>
+      new Date(b.latestPublishedAt).getTime() -
+      new Date(a.latestPublishedAt).getTime(),
+  );
+
+  return groups;
+}

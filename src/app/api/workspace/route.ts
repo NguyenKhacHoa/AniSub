@@ -3,6 +3,7 @@ import { verifyWhitelistedUser } from '@/lib/auth/whitelist';
 import { loadWorkspaceDataForUser } from '@/lib/workspace/loader';
 
 export const dynamic = 'force-dynamic';
+export const revalidate = 0;
 
 export async function GET() {
   const auth = await verifyWhitelistedUser();

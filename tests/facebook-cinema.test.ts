@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   analyzeSeriesCoverage,
   cleanSeriesTitleFromMetadata,
+  groupFacebookVideosIntoSeries,
   groupVideosIntoSeries,
   matchExistingSeriesTitle,
   parseEpisodeInfo,
@@ -733,6 +734,84 @@ describe('AniSub Facebook Cinema — Automated Test Suite', () => {
             v.channel_id === 'fb_page_me_lac_review',
         ),
       ).toBe(true);
+    });
+  });
+
+  // =========================================================================
+  // 8. Test Single Source of Truth (73 tập = đúng 3 bộ trên cả Sảnh & Modal)
+  // =========================================================================
+  describe('8. Single Source of Truth groupFacebookVideosIntoSeries (73 tập -> đúng 3 bộ)', () => {
+    it('gom chính xác 73 tập (1 + 32 + 40, kể cả khi Mùa 6 có khoảng trắng thừa ở cuối series_name và title khác) thành ĐÚNG 3 bộ', () => {
+      const makeFbEp = (
+        id: string,
+        seriesName: string,
+        title: string,
+        epNum: number,
+      ): CinemaVideoItem => ({
+        video_id: id,
+        channel_id: 'fb_page_me_lac_review',
+        channel_title: 'Mễ Lạc Review',
+        title,
+        description: null,
+        thumbnail_url: 'https://scontent.xx.fbcdn.net/cover.jpg',
+        published_at: new Date(2026, 0, 1 + (epNum % 28)).toISOString(),
+        duration_seconds: 0,
+        is_short: false,
+        video_type: 'episode',
+        detected_genre: 'Phim AI',
+        series_name: seriesName,
+        episode_number: epNum,
+        episode_label: `Mùa ${epNum}`,
+        youtube_playlist_id: null,
+        playlist_position: epNum,
+        ai_summary: null,
+        is_manual_tag: true,
+        source_platform: 'facebook',
+        external_url: `https://www.facebook.com/reel/${id}`,
+        imported_by_user_id: 'user-1',
+        merge_with_youtube: false,
+        progress_seconds: 0,
+        is_completed: false,
+        last_watched_at: null,
+        created_at: new Date(2026, 0, 1).toISOString(),
+      });
+
+      const all73: CinemaVideoItem[] = [];
+      // Bộ 1: 1 tập
+      all73.push(
+        makeFbEp('fb_s1_1', 'Sơn Hải Tàng Khư', 'Sơn Hải Tàng Khư — Mùa 1', 1),
+      );
+      // Bộ 2: 32 tập
+      for (let i = 1; i <= 32; i += 1) {
+        all73.push(
+          makeFbEp(
+            `fb_s2_${i}`,
+            'Thái Huyền Thai Châu Truyện',
+            `Thái Huyền Thai Châu Truyện — Mùa ${i}`,
+            i,
+          ),
+        );
+      }
+      // Bộ 3: 40 tập (cố tình cho Mùa 6 dính khoảng trắng thừa ở cuối series_name & title rút gọn khác!)
+      const fullSeries3 =
+        'Tro Tàn Cửu Châu Ta Xuyên Không Về Cổ Đại Dùng Kiến Thức Hiện Đại Xoay Chuyển Càn Khôn';
+      for (let i = 1; i <= 40; i += 1) {
+        const isSeason6 = i === 6;
+        all73.push(
+          makeFbEp(
+            `fb_s3_${i}`,
+            isSeason6 ? `${fullSeries3}   ` : fullSeries3,
+            isSeason6 ? 'Tro Tàn Cửu Châu — Mùa 6' : `${fullSeries3} — Mùa ${i}`,
+            i,
+          ),
+        );
+      }
+
+      expect(all73).toHaveLength(73);
+      const groups = groupFacebookVideosIntoSeries(all73);
+      expect(groups).toHaveLength(3);
+      const counts = groups.map((g) => g.totalEpisodes).sort((a, b) => a - b);
+      expect(counts).toEqual([1, 32, 40]);
     });
   });
 });

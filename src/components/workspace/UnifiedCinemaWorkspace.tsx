@@ -17,6 +17,7 @@ import { WhitelistModal } from '@/components/workspace/WhitelistModal';
 import { createClient } from '@/lib/supabase/client';
 import {
   extractSeriesInfo,
+  groupFacebookVideosIntoSeries,
   groupVideosIntoSeries,
   type SeriesGroup,
 } from '@/lib/series-parser';
@@ -433,6 +434,25 @@ export function UnifiedCinemaWorkspace({
         return;
       }
 
+      // Chống import trùng lặp gói dữ liệu cũ khi F5 hoặc chuyển tab qua `last_imported_fb_hash` trong sessionStorage
+      const payloadFingerprint = JSON.stringify({
+        urls: items.map((i) => i.url),
+        series: targetSeriesTitle || '',
+      });
+      let hashVal = 0;
+      for (let i = 0; i < payloadFingerprint.length; i += 1) {
+        hashVal = ((hashVal << 5) - hashVal + payloadFingerprint.charCodeAt(i)) | 0;
+      }
+      const payloadHash = `fb_${items.length}_${Math.abs(hashVal)}`;
+      try {
+        if (window.sessionStorage.getItem('last_imported_fb_hash') === payloadHash) {
+          processingFbHashRef.current = false;
+          return;
+        }
+      } catch {
+        // Ignore sessionStorage errors
+      }
+
       const loadingToastId = toast.loading(
         `Đang nhận ${items.length} video từ Facebook và tự động gom bộ...`,
       );
@@ -470,6 +490,20 @@ export function UnifiedCinemaWorkspace({
             payload.error || 'Không thể lưu video từ Bookmarklet Facebook.',
           );
           return;
+        }
+
+        // Lưu hash đã import và xóa sạch Clipboard ngay lập tức để không bị nhập lại gói cũ khi F5
+        try {
+          window.sessionStorage.setItem('last_imported_fb_hash', payloadHash);
+        } catch {
+          // Ignore sessionStorage errors
+        }
+        try {
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            void navigator.clipboard.writeText('').catch(() => {});
+          }
+        } catch {
+          // Ignore clipboard write errors
         }
 
         if (Array.isArray(payload.channels)) setChannels(payload.channels);
@@ -872,6 +906,9 @@ export function UnifiedCinemaWorkspace({
       }
       return selectedChannelIds.has(v.channel_id);
     });
+    if (viewMode === 'facebook') {
+      return groupFacebookVideosIntoSeries(channelVideos);
+    }
     return groupVideosIntoSeries(channelVideos);
   }, [allVideos, selectedChannelIds, unavailableSet, viewMode]);
 
