@@ -1407,71 +1407,162 @@ export function UnifiedCinemaWorkspace({
     }
   };
 
-  const handleSyncFromYouTube = async () => {
-    if (authStatus !== 'authenticated') {
-      toast.warning(
-        'Vui lòng đăng nhập Google hợp lệ trước khi đồng bộ YouTube.',
-      );
-      return;
+  const requestYouTubeIncrementalAuth = useCallback(async () => {
+    try {
+      window.sessionStorage.setItem('anisub_resume_yt_sync', '1');
+    } catch {
+      // Ignore storage errors
     }
 
-    setIsSyncing(true);
+    toast.info('Đang mở màn hình cấp quyền đọc danh sách kênh YouTube...');
     try {
-      const res = await fetch('/api/youtube/sync-channels', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ force: true }),
+      const supabase = createClient();
+      const { error } = await supabase.auth.signInWithOAuth({
+        provider: 'google',
+        options: {
+          redirectTo: `${window.location.origin}/auth/callback`,
+          scopes: 'https://www.googleapis.com/auth/youtube.readonly',
+          queryParams: {
+            include_granted_scopes: 'true',
+            prompt: 'consent',
+          },
+        },
       });
-
-      const payload = (await res.json().catch(() => ({}))) as {
-        syncedCount?: number;
-        lastSyncedAt?: string;
-        channels?: ChannelWithSelection[];
-        videos?: CinemaVideoItem[];
-        code?: string;
-        error?: string;
-      };
-
-      if (!res.ok) {
-        if (payload.code === 'TOKEN_EXPIRED' || res.status === 401) {
-          toast.error(
-            payload.error ||
-              'Google Access Token đã hết hạn. Vui lòng đăng nhập lại bằng Google để làm mới phiên.',
-            {
-              duration: 8000,
-              action: {
-                label: 'Đăng nhập lại',
-                onClick: () => router.push('/login'),
-              },
-            },
-          );
-        } else {
-          toast.error(payload.error || 'Không thể đồng bộ kênh từ YouTube.');
+      if (error) {
+        try {
+          window.sessionStorage.removeItem('anisub_resume_yt_sync');
+        } catch {
+          // Ignore storage errors
         }
+        toast.error(`Không thể xin quyền YouTube: ${error.message}`);
+      }
+    } catch {
+      try {
+        window.sessionStorage.removeItem('anisub_resume_yt_sync');
+      } catch {
+        // Ignore storage errors
+      }
+      toast.error('Không thể khởi tạo phiên cấp quyền YouTube từ Google.');
+    }
+  }, []);
+
+  const handleSyncFromYouTube = useCallback(
+    async (options?: { skipIncrementalAuth?: boolean }) => {
+      if (authStatus !== 'authenticated') {
+        toast.warning(
+          'Vui lòng đăng nhập Google hợp lệ trước khi đồng bộ YouTube.',
+        );
         return;
       }
 
-      if (payload.channels) {
-        setChannels(payload.channels);
-      }
-      if (payload.videos) {
-        setAllVideos(payload.videos);
-      }
-      if (process.env.NODE_ENV !== 'development' && payload.lastSyncedAt) {
-        setLastSyncedAt(payload.lastSyncedAt);
-      } else {
-        setLastSyncedAt(null);
-      }
+      setIsSyncing(true);
+      try {
+        let clientProviderToken: string | undefined;
+        try {
+          const supabase = createClient();
+          const {
+            data: { session },
+          } = await supabase.auth.getSession();
+          clientProviderToken = session?.provider_token || undefined;
+        } catch {
+          clientProviderToken = undefined;
+        }
 
-      toast.success(
-        `Đã đồng bộ thành công ${payload.syncedCount ?? 0} kênh đăng ký từ YouTube!`,
-      );
-    } catch {
-      toast.error('Lỗi kết nối máy chủ khi đồng bộ kênh YouTube.');
-    } finally {
-      setIsSyncing(false);
+        const res = await fetch('/api/youtube/sync-channels', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            force: true,
+            providerToken: clientProviderToken,
+          }),
+        });
+
+        const payload = (await res.json().catch(() => ({}))) as {
+          syncedCount?: number;
+          lastSyncedAt?: string;
+          channels?: ChannelWithSelection[];
+          videos?: CinemaVideoItem[];
+          code?: string;
+          error?: string;
+        };
+
+        if (!res.ok) {
+          const needsYouTubePermission =
+            res.status === 401 ||
+            payload.code === 'TOKEN_EXPIRED' ||
+            payload.code === 'INSUFFICIENT_PERMISSIONS' ||
+            (res.status === 403 &&
+              /insufficientPermissions|youtube\.readonly/i.test(
+                payload.error || '',
+              ));
+
+          if (needsYouTubePermission) {
+            if (!options?.skipIncrementalAuth) {
+              await requestYouTubeIncrementalAuth();
+              return;
+            }
+            toast.error(
+              payload.error ||
+                'Chưa có quyền đọc danh sách kênh YouTube. Vui lòng thử lại và chấp nhận quyền truy cập YouTube.',
+            );
+            return;
+          }
+
+          toast.error(payload.error || 'Không thể đồng bộ kênh từ YouTube.');
+          return;
+        }
+
+        if (payload.channels) {
+          setChannels(payload.channels);
+        }
+        if (payload.videos) {
+          setAllVideos(payload.videos);
+        }
+        if (process.env.NODE_ENV !== 'development' && payload.lastSyncedAt) {
+          setLastSyncedAt(payload.lastSyncedAt);
+        } else {
+          setLastSyncedAt(null);
+        }
+
+        toast.success(
+          `Đã đồng bộ thành công ${payload.syncedCount ?? 0} kênh đăng ký từ YouTube!`,
+        );
+      } catch {
+        toast.error('Lỗi kết nối máy chủ khi đồng bộ kênh YouTube.');
+      } finally {
+        setIsSyncing(false);
+      }
+    },
+    [authStatus, requestYouTubeIncrementalAuth],
+  );
+
+  // Tự động mở Kho Kênh và tiếp tục đồng bộ YouTube sau khi user hoàn tất cấp quyền tăng dần (Incremental Auth)
+  const hasCheckedResumeYtSyncRef = useRef(false);
+  useEffect(() => {
+    if (authStatus !== 'authenticated' || hasCheckedResumeYtSyncRef.current) {
+      return;
     }
-  };
+    hasCheckedResumeYtSyncRef.current = true;
+
+    let shouldResume = false;
+    try {
+      shouldResume =
+        window.sessionStorage.getItem('anisub_resume_yt_sync') === '1';
+      if (shouldResume) {
+        window.sessionStorage.removeItem('anisub_resume_yt_sync');
+      }
+    } catch {
+      shouldResume = false;
+    }
+
+    if (!shouldResume) return;
+
+    const rafId = window.requestAnimationFrame(() => {
+      setIsVaultOpen(true);
+      void handleSyncFromYouTube({ skipIncrementalAuth: true });
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [authStatus, handleSyncFromYouTube]);
 
   const persistChannelToggle = async (
     channelId: string,

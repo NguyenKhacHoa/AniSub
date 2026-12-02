@@ -17,9 +17,15 @@ export async function POST(request: Request) {
   }
 
   let force = false;
+  let bodyProviderToken = '';
   try {
-    const body = (await request.json()) as { force?: boolean };
+    const body = (await request.json()) as {
+      force?: boolean;
+      providerToken?: string;
+    };
     force = body?.force === true;
+    bodyProviderToken =
+      typeof body?.providerToken === 'string' ? body.providerToken.trim() : '';
   } catch {
     force = false;
   }
@@ -56,7 +62,9 @@ export async function POST(request: Request) {
   } = await supabase.auth.getSession();
   const cookieStore = await cookies();
   const providerToken =
-    session?.provider_token || cookieStore.get('anisub_yt_token')?.value;
+    bodyProviderToken ||
+    session?.provider_token ||
+    cookieStore.get('anisub_yt_token')?.value;
 
   if (!providerToken) {
     return NextResponse.json(
@@ -155,15 +163,27 @@ export async function POST(request: Request) {
         return res;
       }
 
-      if (err.reason === 'quotaExceeded' || err.status === 403) {
+      if (err.reason === 'quotaExceeded') {
         return NextResponse.json(
           {
             code: 'QUOTA_EXCEEDED',
-            error:
-              'YouTube Data API v3 đã hết hạn mức (Quota) hôm nay hoặc chưa cấp đủ quyền youtube.readonly.',
+            error: 'YouTube Data API v3 đã hết hạn mức (Quota) hôm nay.',
           },
           { status: 429 },
         );
+      }
+
+      if (err.status === 403 || err.reason === 'insufficientPermissions') {
+        const res = NextResponse.json(
+          {
+            code: 'INSUFFICIENT_PERMISSIONS',
+            error:
+              'Tài khoản chưa cấp quyền đọc danh sách kênh YouTube (youtube.readonly).',
+          },
+          { status: 403 },
+        );
+        res.cookies.delete('anisub_yt_token');
+        return res;
       }
 
       return NextResponse.json({ error: err.message }, { status: err.status });
