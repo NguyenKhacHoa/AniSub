@@ -3,22 +3,161 @@ import { createAdminClient } from '@/lib/supabase/server';
 import { verifyWhitelistedUser } from '@/lib/auth/whitelist';
 import {
   cleanSeriesTitleFromMetadata,
+  matchExistingSeriesTitle,
   normalizeSeriesSlug,
 } from '@/lib/series-parser';
-import {
-  fetchFacebookOpenGraphMetadata,
-  parseFacebookItemByRegex,
-  refineFacebookBatchWithGemini,
-} from '@/lib/facebook/metadata';
+import { parseFacebookItemByRegex } from '@/lib/facebook/metadata';
+import { normalizeFacebookVideoUrl } from '@/app/api/videos/import-facebook/route';
 import { loadWorkspaceDataForUser } from '@/lib/workspace/loader';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
+export interface RawFacebookOrganizeRow {
+  video_id: string;
+  channel_id?: string | null;
+  title: string;
+  series_name?: string | null;
+  episode_label?: string | null;
+  episode_number?: number | null;
+  thumbnail_url?: string | null;
+  external_url?: string | null;
+  detected_genre?: string | null;
+  source_platform?: string | null;
+  imported_by_user_id?: string | null;
+}
+
+export interface RegroupedFacebookRow {
+  video_id: string;
+  series_name: string;
+  episode_label: string;
+  episode_number: number;
+  playlist_position: number;
+  thumbnail_url: string | null;
+}
+
+/**
+ * Chuẩn hóa & gom nhóm lại toàn bộ video Facebook trực tiếp từ cột `title` gốc (KHÔNG dùng `series_name` cũ đã lưu sai),
+ * đồng thời lọc bỏ các bản ghi trùng `external_url` / Facebook Video ID (giữ lại bản ghi đầy đủ nhất)
+ * và kế thừa `thumbnail_url` hợp lệ trong cùng bộ phim.
+ */
+export function regroupAndDedupeFacebookRows(rows: RawFacebookOrganizeRow[]): {
+  updates: RegroupedFacebookRow[];
+  duplicateIdsToDelete: string[];
+  uniqueSeriesNames: string[];
+} {
+  // 1. Lọc trùng theo canonical Facebook Video ID / external_url (giữ lại 1 bản ghi chất lượng nhất)
+  const bestByUrlKey = new Map<string, RawFacebookOrganizeRow>();
+  const duplicateIdsToDelete: string[] = [];
+
+  const scoreRow = (r: RawFacebookOrganizeRow): number => {
+    let s = 0;
+    if (r.thumbnail_url) s += 4;
+    if (r.detected_genre && r.detected_genre.toLowerCase() !== 'chung') s += 3;
+    if (r.episode_label?.trim()) s += 2;
+    if ((r.title || '').trim().length >= 8) s += 1;
+    return s;
+  };
+
+  for (const row of rows) {
+    const norm = row.external_url
+      ? normalizeFacebookVideoUrl(row.external_url)
+      : null;
+    const dedupeKey = norm?.videoId || row.external_url?.trim() || row.video_id;
+
+    const existing = bestByUrlKey.get(dedupeKey);
+    if (!existing) {
+      bestByUrlKey.set(dedupeKey, row);
+    } else if (scoreRow(row) > scoreRow(existing)) {
+      duplicateIdsToDelete.push(existing.video_id);
+      bestByUrlKey.set(dedupeKey, row);
+    } else {
+      duplicateIdsToDelete.push(row.video_id);
+    }
+  }
+
+  const keptRows = Array.from(bestByUrlKey.values());
+
+  // 2. Tách lại series_name, episode_label, episode_number trực tiếp từ `row.title` gốc
+  const canonicalSeriesBySlug = new Map<string, string>();
+  const knownSeriesTitles: string[] = [];
+
+  const parsed = keptRows.map((row, idx) => {
+    const rx = parseFacebookItemByRegex({
+      userPrefix: '',
+      ogTitle: row.title || '',
+      ogDescription: null,
+    });
+
+    const isPlaceholder = (t: string | null | undefined) =>
+      !t ||
+      t === 'Video Facebook chưa phân loại' ||
+      t === 'Bộ phim Facebook';
+
+    const cleanedTitle = !isPlaceholder(rx.seriesTitle)
+      ? cleanSeriesTitleFromMetadata(rx.seriesTitle) || rx.seriesTitle
+      : 'Video Facebook chưa phân loại';
+
+    const matchedCanonical =
+      cleanedTitle === 'Video Facebook chưa phân loại'
+        ? cleanedTitle
+        : matchExistingSeriesTitle(cleanedTitle, knownSeriesTitles) ||
+          cleanedTitle;
+
+    const slug =
+      normalizeSeriesSlug(matchedCanonical) || 'video-facebook-chua-phan-loai';
+    if (!canonicalSeriesBySlug.has(slug)) {
+      canonicalSeriesBySlug.set(slug, matchedCanonical);
+      if (
+        matchedCanonical !== 'Video Facebook chưa phân loại' &&
+        !knownSeriesTitles.includes(matchedCanonical)
+      ) {
+        knownSeriesTitles.push(matchedCanonical);
+      }
+    }
+
+    const unifiedSeries = canonicalSeriesBySlug.get(slug)!;
+    const episodeNumber = rx.episodeNumber ?? row.episode_number ?? idx + 1;
+    const episodeLabel =
+      rx.episodeLabel || row.episode_label?.trim() || `Tập ${episodeNumber}`;
+
+    return {
+      row,
+      unifiedSeries,
+      slug,
+      episodeLabel,
+      episodeNumber,
+    };
+  });
+
+  // 3. Kế thừa thumbnail_url hợp lệ cho các tập cùng bộ phim
+  const thumbBySlug = new Map<string, string>();
+  for (const item of parsed) {
+    if (item.row.thumbnail_url && !thumbBySlug.has(item.slug)) {
+      thumbBySlug.set(item.slug, item.row.thumbnail_url);
+    }
+  }
+
+  const updates: RegroupedFacebookRow[] = parsed.map((item) => ({
+    video_id: item.row.video_id,
+    series_name: item.unifiedSeries,
+    episode_label: item.episodeLabel,
+    episode_number: item.episodeNumber,
+    playlist_position: item.episodeNumber,
+    thumbnail_url: item.row.thumbnail_url || thumbBySlug.get(item.slug) || null,
+  }));
+
+  const uniqueSeriesNames = Array.from(
+    new Set(updates.map((u) => u.series_name)),
+  );
+
+  return { updates, duplicateIdsToDelete, uniqueSeriesNames };
+}
+
 /**
  * POST /api/videos/facebook-organize
- * Quét lại Open Graph Metadata (tiêu đề, ảnh bìa, tên Fanpage) & gom nhóm lại toàn bộ video Facebook
- * đã nhập trước đó của user (ví dụ tự gom 4 thẻ "Mùa 1 - 4", "Mùa 5 - 8", "Mùa 9", "Mùa 10" về đúng 1 bộ phim gốc).
+ * Quét lại thông tin & Gom nhóm lại toàn bộ video Facebook của user trực tiếp từ cột `title` gốc,
+ * tự động dọn sạch các bản ghi trùng URL và kế thừa ảnh bìa giữa các tập cùng bộ.
  */
 export async function POST() {
   const auth = await verifyWhitelistedUser();
@@ -30,10 +169,10 @@ export async function POST() {
   const { data: fbRows, error: fetchErr } = await admin
     .from('videos')
     .select(
-      'video_id, channel_id, title, series_name, episode_number, thumbnail_url, external_url, source_platform, imported_by_user_id',
+      'video_id, channel_id, title, series_name, episode_label, episode_number, thumbnail_url, external_url, detected_genre, source_platform, imported_by_user_id',
     )
     .eq('imported_by_user_id', auth.userId)
-    .limit(200);
+    .limit(500);
 
   if (fetchErr) {
     return NextResponse.json(
@@ -42,149 +181,92 @@ export async function POST() {
     );
   }
 
-  const rows = (fbRows ?? []).filter(
-    (r) =>
-      (r.source_platform === 'facebook' || r.video_id.startsWith('fb_')) &&
-      Boolean(r.external_url),
+  const rows = ((fbRows ?? []) as unknown as RawFacebookOrganizeRow[]).filter(
+    (r) => r.source_platform === 'facebook' || r.video_id.startsWith('fb_'),
   );
 
   if (rows.length === 0) {
     return NextResponse.json({
       ok: true,
       rescannedCount: 0,
+      deletedDuplicatesCount: 0,
+      deletedIds: [],
+      seriesNames: [],
       summaryMessage: 'Không có video Facebook nào cần quét lại.',
     });
   }
 
-  // 1. Quét lại OG Metadata song song cho toàn bộ video FB hiện có
-  const enriched = await Promise.all(
-    rows.map(async (row, idx) => {
-      const og = await fetchFacebookOpenGraphMetadata(row.external_url!);
-      return {
-        index: idx,
-        row,
-        og,
-      };
-    }),
-  );
+  const { updates, duplicateIdsToDelete, uniqueSeriesNames } =
+    regroupAndDedupeFacebookRows(rows);
 
-  const regexParsed = enriched.map((it) =>
-    parseFacebookItemByRegex({
-      userPrefix: it.row.title || '',
-      ogTitle: it.og.ogTitle,
-      ogDescription: it.og.ogDescription,
-    }),
-  );
-
-  const aiMap = await refineFacebookBatchWithGemini(
-    enriched.map((it) => ({
-      index: it.index,
-      userPrefix: it.row.title || '',
-      ogTitle: it.og.ogTitle,
-      ogDescription: it.og.ogDescription,
-      authorName: it.og.authorName,
-    })),
-  );
-
-  const canonicalBySlug = new Map<string, string>();
-  const resolved = enriched.map((it, idx) => {
-    const ai = aiMap.get(it.index);
-    const rx = regexParsed[idx];
-    const rawSeries =
-      ai?.seriesTitle ||
-      rx.seriesTitle ||
-      it.og.authorName ||
-      cleanSeriesTitleFromMetadata(it.row.series_name || '') ||
-      'Bộ phim Facebook';
-    const slug = normalizeSeriesSlug(rawSeries) || 'bo-phim-facebook';
-    if (!canonicalBySlug.has(slug)) {
-      canonicalBySlug.set(slug, rawSeries);
-    }
-    const unifiedSeries = canonicalBySlug.get(slug)!;
-    const epLabel = ai?.episodeLabel || rx.episodeLabel || '';
-    const epNum =
-      ai?.episodeNumber ?? rx.episodeNumber ?? it.row.episode_number ?? idx + 1;
-
-    return {
-      ...it,
-      unifiedSeries,
-      slug,
-      epLabel,
-      epNum,
-    };
-  });
-
-  // Kế thừa ảnh bìa đầu tiên hợp lệ cho các tập cùng bộ
-  const thumbBySlug = new Map<string, string>();
-  for (const r of resolved) {
-    const t = r.og.ogImage || r.row.thumbnail_url;
-    if (t && !thumbBySlug.has(r.slug)) {
-      thumbBySlug.set(r.slug, t);
+  // 1. Xóa thật các bản ghi trùng URL/ID trong DB
+  let deletedIds: string[] = [];
+  if (duplicateIdsToDelete.length > 0) {
+    const delRes = await admin
+      .from('videos')
+      .delete()
+      .in('video_id', duplicateIdsToDelete)
+      .select('video_id');
+    if (!delRes.error) {
+      deletedIds = (delRes.data ?? []).map((r) => r.video_id);
     }
   }
 
-  // Cập nhật tên Fanpage nếu lấy được từ OG
-  const detectedAuthor =
-    resolved.find((r) => r.og.authorName)?.og.authorName || null;
-  let updatedChannelId: string | null = null;
-  if (detectedAuthor) {
-    const authorSlug = normalizeSeriesSlug(detectedAuthor)
-      .replace(/\s+/g, '_')
-      .slice(0, 24);
-    const fbChannelId = `fb_page_${authorSlug}`;
-    await admin.from('channels').upsert(
-      {
-        channel_id: fbChannelId,
-        title: detectedAuthor,
-        custom_url: `@${authorSlug}`,
-        thumbnail_url: resolved.find((r) => r.og.ogImage)?.og.ogImage || null,
-        websub_status: 'pending',
-        updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'channel_id' },
-    );
-    updatedChannelId = fbChannelId;
-  }
-
+  // 2. Cập nhật đồng loạt xuống DB bằng supabaseAdmin
   let updatedCount = 0;
-  for (const r of resolved) {
-    const nextTitle = r.epLabel
-      ? `${r.unifiedSeries} — ${r.epLabel}`
-      : `${r.unifiedSeries} — Tập ${r.epNum}`;
-    const nextThumb =
-      r.og.ogImage || thumbBySlug.get(r.slug) || r.row.thumbnail_url || null;
-
-    const payload: Record<string, unknown> = {
-      title: nextTitle,
-      series_name: r.unifiedSeries,
-      episode_number: r.epNum,
-      episode_label: r.epLabel || `Tập ${r.epNum}`,
-      playlist_position: r.epNum,
-      thumbnail_url: nextThumb,
+  const droppedCols = new Set<string>();
+  for (const u of updates) {
+    const rawPayload: Record<string, unknown> = {
+      series_name: u.series_name,
+      episode_label: u.episode_label,
+      episode_number: u.episode_number,
+      playlist_position: u.playlist_position,
+      thumbnail_url: u.thumbnail_url,
       video_type: 'episode',
     };
-    if (updatedChannelId) {
-      payload.channel_id = updatedChannelId;
-    }
-    if (r.og.ogDescription) {
-      payload.description = r.og.ogDescription;
-    }
 
-    const res = await admin
-      .from('videos')
-      .update(payload as never)
-      .eq('video_id', r.row.video_id);
-    if (!res.error) updatedCount += 1;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      const cleanPayload: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(rawPayload)) {
+        if (!droppedCols.has(k)) cleanPayload[k] = v;
+      }
+      const res = await admin
+        .from('videos')
+        .update(cleanPayload as never)
+        .eq('video_id', u.video_id);
+      if (!res.error) {
+        updatedCount += 1;
+        break;
+      }
+      const colMatch =
+        res.error.message.match(
+          /column\s+(?:[a-zA-Z0-9_]+\.)?([a-zA-Z0-9_]+)\s+does\s+not\s+exist/i,
+        ) ||
+        res.error.message.match(
+          /Could not find the\s+['"]([a-zA-Z0-9_]+)['"]\s+column/i,
+        );
+      if (colMatch?.[1] && !droppedCols.has(colMatch[1])) {
+        droppedCols.add(colMatch[1]);
+        continue;
+      }
+      break;
+    }
   }
 
-  const uniqueSeries = Array.from(new Set(resolved.map((r) => r.unifiedSeries)));
   const workspace = await loadWorkspaceDataForUser(auth.userId);
+  const summaryMessage =
+    deletedIds.length > 0
+      ? `Đã quét lại: gom thành ${uniqueSeriesNames.length} bộ, dọn ${deletedIds.length} tập trùng!`
+      : `Đã quét lại ${updatedCount} video và gom gọn thành ${uniqueSeriesNames.length} bộ phim!`;
 
   return NextResponse.json({
     ok: true,
     rescannedCount: updatedCount,
-    seriesNames: uniqueSeries,
-    summaryMessage: `Đã quét lại ${updatedCount} video và gom thành ${uniqueSeries.length} bộ phim (${uniqueSeries.slice(0, 2).join(', ')})!`,
+    seriesCount: uniqueSeriesNames.length,
+    deletedDuplicatesCount: deletedIds.length,
+    deletedIds,
+    seriesNames: uniqueSeriesNames,
+    summaryMessage,
     channels: workspace.channels,
     videos: workspace.videos,
   });

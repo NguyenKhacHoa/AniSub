@@ -507,8 +507,69 @@ describe('AniSub Facebook Cinema — Automated Test Suite', () => {
       expect(decoded).toContain('ANISUB_FB_IMPORT:');
       expect(decoded).toContain('[role="dialog"]');
       expect(decoded).toContain('[role="main"]');
+      expect(decoded).toContain('getBoundingClientRect');
       expect(decoded).toContain('đoạn chat');
       expect(decoded).not.toContain('fetch(');
+    });
+  });
+
+  // =========================================================================
+  // 6. Test Quét lại thông tin & Gom nhóm (regroupAndDedupeFacebookRows)
+  // =========================================================================
+  describe('6. Quét lại thông tin & Gom nhóm (Tách từ title gốc & Lọc trùng URL)', () => {
+    it('tách lại chuẩn từ cột title gốc (bỏ qua series_name cũ sai), dọn trùng external_url và kế thừa thumbnail_url', async () => {
+      const { regroupAndDedupeFacebookRows } = await import(
+        '@/app/api/videos/facebook-organize/route'
+      );
+
+      const rows = [
+        {
+          video_id: 'fb_old_hash_1',
+          title: 'Thái Huyền Thai Châu Truyện - Mùa 1',
+          series_name: 'Thái Huyền Thai Châu Truyện - Mùa 1', // series_name cũ bị lưu sai
+          episode_label: 'Tập 1',
+          episode_number: 1,
+          thumbnail_url: 'https://scontent.xx.fbcdn.net/thai-huyen-cover.jpg',
+          external_url: 'https://www.facebook.com/reel/100001',
+          detected_genre: 'Phim AI',
+        },
+        {
+          // Bản ghi trùng cùng URL reel/100001 nhưng thiếu thumbnail & thể loại -> phải bị dọn!
+          video_id: 'fb_dup_hash_1',
+          title: 'Thái Huyền Thai Châu Truyện - Mùa 1',
+          series_name: 'Đoạn chat',
+          episode_label: null,
+          episode_number: 1,
+          thumbnail_url: null,
+          external_url: 'https://www.facebook.com/reel/100001/?s=single_unit',
+          detected_genre: null,
+        },
+        {
+          video_id: 'fb_old_hash_4',
+          title: 'Thái Huyền Thai Châu Truyện - Mùa 4',
+          series_name: 'Thái Huyền Thai Châu Truyện - Mùa 4', // series_name cũ bị tách bộ
+          episode_label: null,
+          episode_number: 4,
+          thumbnail_url: null, // Phải tự kế thừa ảnh từ Mùa 1!
+          external_url: 'https://www.facebook.com/reel/100004',
+          detected_genre: 'Phim AI',
+        },
+      ];
+
+      const result = regroupAndDedupeFacebookRows(rows);
+      expect(result.duplicateIdsToDelete).toEqual(['fb_dup_hash_1']);
+      expect(result.uniqueSeriesNames).toEqual(['Thái Huyền Thai Châu Truyện']);
+      expect(result.updates).toHaveLength(2);
+
+      const u1 = result.updates.find((u) => u.video_id === 'fb_old_hash_1');
+      const u4 = result.updates.find((u) => u.video_id === 'fb_old_hash_4');
+      expect(u1?.series_name).toBe('Thái Huyền Thai Châu Truyện');
+      expect(u1?.episode_label).toBe('Mùa 1');
+      expect(u4?.series_name).toBe('Thái Huyền Thai Châu Truyện');
+      expect(u4?.episode_label).toBe('Mùa 4');
+      expect(u4?.thumbnail_url).toBe(
+        'https://scontent.xx.fbcdn.net/thai-huyen-cover.jpg',
+      );
     });
   });
 });

@@ -443,6 +443,8 @@ export function FacebookSeriesOrganizer({
       });
       const payload = (await res.json().catch(() => ({}))) as {
         rescannedCount?: number;
+        deletedDuplicatesCount?: number;
+        deletedIds?: string[];
         summaryMessage?: string;
         channels?: ChannelWithSelection[];
         videos?: CinemaVideoItem[];
@@ -452,7 +454,11 @@ export function FacebookSeriesOrganizer({
         toast.error(payload.error || 'Không thể quét lại thông tin Facebook.');
         return;
       }
-      onSaved({ channels: payload.channels, videos: payload.videos });
+      onSaved({
+        channels: payload.channels,
+        videos: payload.videos,
+        deletedIds: payload.deletedIds,
+      });
       setDrafts([]);
       toast.success(
         payload.summaryMessage ||
