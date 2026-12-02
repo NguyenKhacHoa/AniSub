@@ -14,6 +14,7 @@ import { ChannelVaultDrawer } from '@/components/workspace/ChannelVaultDrawer';
 import { FacebookImportModal } from '@/components/workspace/FacebookImportModal';
 import { FacebookSeriesOrganizer } from '@/components/workspace/FacebookSeriesOrganizer';
 import { WhitelistModal } from '@/components/workspace/WhitelistModal';
+import { YouTubeConsentGuideModal } from '@/components/workspace/YouTubeConsentGuideModal';
 import { createClient } from '@/lib/supabase/client';
 import {
   extractSeriesInfo,
@@ -1407,7 +1408,13 @@ export function UnifiedCinemaWorkspace({
     }
   };
 
+  const [isYtConsentGuideOpen, setIsYtConsentGuideOpen] = useState(false);
+  const [isRedirectingToGoogleConsent, setIsRedirectingToGoogleConsent] =
+    useState(false);
+  const [vaultFocusInputSignal, setVaultFocusInputSignal] = useState(0);
+
   const requestYouTubeIncrementalAuth = useCallback(async () => {
+    setIsRedirectingToGoogleConsent(true);
     try {
       window.sessionStorage.setItem('anisub_resume_yt_sync', '1');
     } catch {
@@ -1434,6 +1441,7 @@ export function UnifiedCinemaWorkspace({
         } catch {
           // Ignore storage errors
         }
+        setIsRedirectingToGoogleConsent(false);
         toast.error(`Không thể xin quyền YouTube: ${error.message}`);
       }
     } catch {
@@ -1442,6 +1450,7 @@ export function UnifiedCinemaWorkspace({
       } catch {
         // Ignore storage errors
       }
+      setIsRedirectingToGoogleConsent(false);
       toast.error('Không thể khởi tạo phiên cấp quyền YouTube từ Google.');
     }
   }, []);
@@ -1498,7 +1507,8 @@ export function UnifiedCinemaWorkspace({
 
           if (needsYouTubePermission) {
             if (!options?.skipIncrementalAuth) {
-              await requestYouTubeIncrementalAuth();
+              // Mở hộp thoại hướng dẫn 2 bước thân thiện trước khi chuyển sang Google
+              setIsYtConsentGuideOpen(true);
               return;
             }
             toast.error(
@@ -1533,7 +1543,7 @@ export function UnifiedCinemaWorkspace({
         setIsSyncing(false);
       }
     },
-    [authStatus, requestYouTubeIncrementalAuth],
+    [authStatus],
   );
 
   // Tự động mở Kho Kênh và tiếp tục đồng bộ YouTube sau khi user hoàn tất cấp quyền tăng dần (Incremental Auth)
@@ -3533,6 +3543,7 @@ export function UnifiedCinemaWorkspace({
         busyChannelId={busyChannelId}
         channelSyncProgress={channelSyncProgress}
         quickAddingHandle={subscribingChannelId}
+        focusInputSignal={vaultFocusInputSignal}
         onSyncFromYouTube={handleSyncFromYouTube}
         onSyncAllActiveChannels={handleSyncAllActiveChannels}
         onReclassifyAll={handleReclassifyAll}
@@ -3543,10 +3554,14 @@ export function UnifiedCinemaWorkspace({
         onDeleteCategory={handleDeleteCategory}
         onReclassifyChannel={handleReclassifyChannel}
         onLoadMoreChannelVideos={handleLoadMoreChannelVideos}
-        onOpenFacebookImport={() => {
-          setFbImportDefaultSeries('');
-          setIsFbImportOpen(true);
-        }}
+        onOpenFacebookImport={
+          isAdmin
+            ? () => {
+                setFbImportDefaultSeries('');
+                setIsFbImportOpen(true);
+              }
+            : undefined
+        }
         onQuickAddChannel={handleSubscribeChannel}
       />
 
@@ -3634,6 +3649,20 @@ export function UnifiedCinemaWorkspace({
         open={isWhitelistOpen}
         onClose={() => setIsWhitelistOpen(false)}
         currentUserEmail={user?.email}
+      />
+
+      <YouTubeConsentGuideModal
+        open={isYtConsentGuideOpen}
+        isRedirecting={isRedirectingToGoogleConsent}
+        onClose={() => setIsYtConsentGuideOpen(false)}
+        onContinueToGoogle={() => {
+          void requestYouTubeIncrementalAuth();
+        }}
+        onUseManualAdd={() => {
+          setIsYtConsentGuideOpen(false);
+          setIsVaultOpen(true);
+          setVaultFocusInputSignal((prev) => prev + 1);
+        }}
       />
     </div>
   );

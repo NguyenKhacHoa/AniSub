@@ -55,7 +55,7 @@ Toàn bộ trải nghiệm rạp chiếu phim được hợp nhất trên **1 m�
 - Trượt mượt từ cạnh phải vào (`max-w-3xl`, `backdrop-blur-md`) với bố cục tối giản, thoáng mắt:
   1. **Header đúng 1 hàng ngang duy nhất:** Tiêu đề **`Kho Kênh Đăng Ký`**, badge **`Sync mỗi 3h`**, nút **`Đồng bộ toàn bộ kho phim`**, nút **`Đồng bộ từ YouTube`** và nút đóng **`X`**.
   2. **Thanh thể loại mảnh 1 dòng:** Hiển thị **`Thể loại của bạn:`** kèm các thẻ pill hiện có (nút `×` nhỏ khi hover để xóa) và nút **`+ Thêm thể loại`** mở Popover nhập tên + 8 chấm màu (kèm chip gợi ý cho user mới).
-  3. **1 thanh tìm kiếm & thêm kênh thống nhất:** Lọc nhanh danh sách khi gõ tên, và tự hiện nút **`+ Thêm kênh`** khi người dùng dán `@handle` hoặc URL kênh YouTube mới.
+  3. **1 thanh tìm kiếm & thêm kênh thống nhất:** Lọc nhanh danh sách khi gõ tên, và tự hiện nút **`+ Thêm kênh`** khi người dùng dán `@handle` hoặc URL kênh YouTube mới. Khi bấm **"Đồng bộ từ YouTube"** lần đầu chưa có quyền, hiển thị hộp hướng dẫn 2 bước **`YouTubeConsentGuideModal`** (cam kết bảo mật chỉ-đọc, hướng dẫn bấm *"Nâng cao"* → *"Đi tới ani-sub-silk.vercel.app"*, kèm nút phụ focus thẳng vào ô dán link kênh thủ công).
   4. **1 danh sách thống nhất rộng rãi chia 3 Tab:** **`Tất cả kênh (N)`** | **`Đang kích hoạt (M)`** | **`Gợi ý kênh`** (chứa các kênh Anime bản quyền miễn phí). Khi gạt công tắc **Bật** một kênh, cụm chọn thể loại (`user_categories`) trượt mở ngay bên dưới tên kênh trên chính dòng đó kèm nút **`Đồng bộ tập`** & **`Quét AI`** nhỏ gọn.
 
 ### 1.5. Hệ Thống Phản Hồi Tải Toàn Cục & Cài Đặt Ứng Dụng PWA (Standalone App)

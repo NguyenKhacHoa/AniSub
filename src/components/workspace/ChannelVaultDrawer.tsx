@@ -87,6 +87,7 @@ interface ChannelVaultDrawerProps {
     newCount: number;
   } | null;
   quickAddingHandle?: string | null;
+  focusInputSignal?: number;
   onSyncFromYouTube: () => void;
   onSyncAllActiveChannels?: () => void;
   onReclassifyAll: () => void;
@@ -136,6 +137,7 @@ export function ChannelVaultDrawer({
   busyChannelId = null,
   channelSyncProgress = null,
   quickAddingHandle = null,
+  focusInputSignal = 0,
   onSyncFromYouTube,
   onSyncAllActiveChannels,
   onReclassifyAll,
@@ -152,6 +154,15 @@ export function ChannelVaultDrawer({
   const [searchOrAddInput, setSearchOrAddInput] = useState('');
   const [addCatOpen, setAddCatOpen] = useState(false);
   const [newCategoryName, setNewCategoryName] = useState('');
+  const addChannelInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!open || !focusInputSignal) return;
+    const timer = window.setTimeout(() => {
+      addChannelInputRef.current?.focus();
+    }, 60);
+    return () => window.clearTimeout(timer);
+  }, [open, focusInputSignal]);
   const [newCategoryColor, setNewCategoryColor] =
     useState<CategoryColorKey>('violet');
   const [isMutatingCategory, setIsMutatingCategory] = useState(false);
@@ -577,6 +588,7 @@ export function ChannelVaultDrawer({
             <div className="relative flex-1">
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[var(--text-secondary)]" />
               <Input
+                ref={addChannelInputRef}
                 value={searchOrAddInput}
                 onChange={(e) => setSearchOrAddInput(e.target.value)}
                 placeholder="Tìm trong danh sách kênh hoặc dán @handle / URL kênh YouTube mới..."
