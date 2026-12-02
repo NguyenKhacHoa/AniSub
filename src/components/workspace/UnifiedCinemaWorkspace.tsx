@@ -319,49 +319,35 @@ export function UnifiedCinemaWorkspace({
   const [fbImportDefaultSeries, setFbImportDefaultSeries] = useState('');
   const processingFbHashRef = useRef(false);
 
-  // Tự động nhận dữ liệu từ Bookmarklet qua Direct Tab Handoff (`#fb_import=...`) hoặc Clipboard Fallback (`#fb_import_clipboard=1`)
+  // Tự động nhận dữ liệu từ Bookmarklet qua Clipboard + Clean URL (`?fb_clipboard=1`) hoặc URL hash cũ (`#fb_import=...`)
   useEffect(() => {
-    async function consumeFacebookHashHandoff() {
+    async function consumeFacebookBookmarkletHandoff() {
       if (typeof window === 'undefined') return;
+      const searchParams = new URLSearchParams(window.location.search);
+      const isClipboardQuery = searchParams.get('fb_clipboard') === '1';
       const hash = window.location.hash || '';
-      if (
-        !hash.startsWith('#fb_import=') &&
-        !hash.startsWith('#fb_import_clipboard=')
-      ) {
-        return;
-      }
+      const isHashImport =
+        hash.startsWith('#fb_import=') ||
+        hash.startsWith('#fb_import_clipboard=');
+
+      if (!isClipboardQuery && !isHashImport) return;
       if (processingFbHashRef.current) return;
       processingFbHashRef.current = true;
 
-      // Xóa sạch hash trên thanh địa chỉ ngay lập tức để tránh chạy lại khi F5
+      // Xóa sạch query/hash khỏi thanh địa chỉ ngay lập tức để tránh chạy lại khi F5
       try {
+        searchParams.delete('fb_clipboard');
+        const nextSearch = searchParams.toString();
         window.history.replaceState(
           null,
           '',
-          window.location.pathname + window.location.search,
+          window.location.pathname + (nextSearch ? `?${nextSearch}` : ''),
         );
       } catch {
         // Ignore history error
       }
 
       setViewMode('facebook');
-
-      if (hash.startsWith('#fb_import_clipboard=')) {
-        setFbImportDefaultSeries('');
-        setIsFbImportOpen(true);
-        toast.info(
-          'Lô video Facebook lớn đã được sao chép vào Clipboard — hãy bấm Ctrl+V vào ô bên dưới để nhập ngay!',
-          { duration: 6000 },
-        );
-        processingFbHashRef.current = false;
-        return;
-      }
-
-      const rawEncoded = hash.slice('#fb_import='.length);
-      if (!rawEncoded) {
-        processingFbHashRef.current = false;
-        return;
-      }
 
       let items: Array<{
         url: string;
@@ -373,27 +359,73 @@ export function UnifiedCinemaWorkspace({
       }> = [];
       let targetSeriesTitle: string | undefined;
 
-      try {
-        const parsed = JSON.parse(decodeURIComponent(rawEncoded)) as
-          | {
-              items?: typeof items;
-              targetSeriesTitle?: string;
+      if (isClipboardQuery || hash.startsWith('#fb_import_clipboard=')) {
+        try {
+          const clipText =
+            navigator.clipboard && navigator.clipboard.readText
+              ? await navigator.clipboard.readText()
+              : '';
+          const prefixIdx = clipText.indexOf('ANISUB_FB_IMPORT:');
+          if (prefixIdx !== -1) {
+            const jsonStr = clipText
+              .slice(prefixIdx + 'ANISUB_FB_IMPORT:'.length)
+              .trim();
+            const parsed = JSON.parse(jsonStr) as
+              | { items?: typeof items; targetSeriesTitle?: string }
+              | typeof items;
+            if (Array.isArray(parsed)) {
+              items = parsed;
+            } else if (parsed && Array.isArray(parsed.items)) {
+              items = parsed.items;
+              if (typeof parsed.targetSeriesTitle === 'string') {
+                targetSeriesTitle =
+                  parsed.targetSeriesTitle.trim() || undefined;
+              }
             }
-          | typeof items;
-        if (Array.isArray(parsed)) {
-          items = parsed;
-        } else if (parsed && Array.isArray(parsed.items)) {
-          items = parsed.items;
-          if (typeof parsed.targetSeriesTitle === 'string') {
-            targetSeriesTitle = parsed.targetSeriesTitle.trim() || undefined;
           }
+        } catch {
+          // Trình duyệt chặn quyền đọc Clipboard tự động -> mở sẵn modal để user bấm Ctrl+V
         }
-      } catch {
-        toast.error(
-          'Dữ liệu từ Bookmarklet không hợp lệ. Bạn có thể dán (Ctrl+V) vào nút + Nhập Link FB.',
-        );
-        processingFbHashRef.current = false;
-        return;
+
+        if (items.length === 0) {
+          setFbImportDefaultSeries('');
+          setIsFbImportOpen(true);
+          toast.info('Bấm Ctrl+V vào ô bên dưới để nhập ngay!', {
+            duration: 6000,
+          });
+          processingFbHashRef.current = false;
+          return;
+        }
+      } else {
+        const rawEncoded = hash.slice('#fb_import='.length);
+        if (!rawEncoded) {
+          processingFbHashRef.current = false;
+          return;
+        }
+        try {
+          const parsed = JSON.parse(decodeURIComponent(rawEncoded)) as
+            | {
+                items?: typeof items;
+                targetSeriesTitle?: string;
+              }
+            | typeof items;
+          if (Array.isArray(parsed)) {
+            items = parsed;
+          } else if (parsed && Array.isArray(parsed.items)) {
+            items = parsed.items;
+            if (typeof parsed.targetSeriesTitle === 'string') {
+              targetSeriesTitle = parsed.targetSeriesTitle.trim() || undefined;
+            }
+          }
+        } catch {
+          setFbImportDefaultSeries('');
+          setIsFbImportOpen(true);
+          toast.info('Bấm Ctrl+V vào ô bên dưới để nhập ngay!', {
+            duration: 6000,
+          });
+          processingFbHashRef.current = false;
+          return;
+        }
       }
 
       if (items.length === 0) {
@@ -495,9 +527,9 @@ export function UnifiedCinemaWorkspace({
       }
     }
 
-    void consumeFacebookHashHandoff();
+    void consumeFacebookBookmarkletHandoff();
     const onHashOrFocus = () => {
-      void consumeFacebookHashHandoff();
+      void consumeFacebookBookmarkletHandoff();
     };
     window.addEventListener('hashchange', onHashOrFocus);
     window.addEventListener('focus', onHashOrFocus);
@@ -3344,7 +3376,7 @@ export function UnifiedCinemaWorkspace({
                 episode_number: u.episodeNumber,
                 episode_label: u.episodeLabel,
                 playlist_position: u.playlistPosition,
-                detected_genre: u.category ?? v.detected_genre,
+                detected_genre: u.category ? u.category : '',
                 thumbnail_url: u.thumbnailUrl ?? v.thumbnail_url,
                 merge_with_youtube: u.mergeWithYoutube,
               };

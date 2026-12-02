@@ -196,10 +196,46 @@ async function fetchGlobalTheatricalVideos(
 }
 
 /**
- * Truy vấn phân đoạn tự động phía server theo từng lô 1.000 dòng (`.range(from, from + 999)`)
- * cho đến khi lấy trọn vẹn 100% toàn bộ video không phải Shorts của các kênh đang bật (vượt giới hạn 1.000 dòng của PostgREST).
- * Khi truyền `initialLimit` (Giai đoạn 1 Fast Hydration), chỉ lấy đúng `initialLimit` video mới nhất (< 200ms First Paint).
+ * Tính nhãn thể loại hiển thị cho từng video:
+ * - Video nguồn Facebook (`source_platform === 'facebook'`): ưu tiên lấy trực tiếp `detected_genre` / `category`
+ *   đã lưu trên video (nếu khác rỗng và khác 'Chung'), TUYỆT ĐỐI không ánh xạ qua `user_channels.assigned_categories`
+ *   của YouTube (tránh bị rơi về '' / 'Chung').
+ * - Video YouTube: áp dụng đúng quy tắc Multi-User Dynamic Categories theo `user_channels.assigned_categories`.
  */
+export function resolveVideoGenreForUser(
+  rawDetectedGenre: string | null | undefined,
+  sourcePlatform: string | null | undefined,
+  userChannelTags: string[] | undefined,
+): string {
+  const normalizedRaw =
+    String(rawDetectedGenre ?? '').trim() === '2D'
+      ? 'HH2D'
+      : String(rawDetectedGenre ?? '').trim();
+
+  if (sourcePlatform === 'facebook') {
+    if (normalizedRaw && normalizedRaw.toLowerCase() !== 'chung') {
+      return normalizedRaw;
+    }
+    return '';
+  }
+
+  if (userChannelTags === undefined) return '';
+  if (userChannelTags.length === 0) return '';
+  if (userChannelTags.length === 1) return userChannelTags[0];
+  if (
+    normalizedRaw &&
+    userChannelTags.some(
+      (t) => t.toLowerCase() === normalizedRaw.toLowerCase(),
+    )
+  ) {
+    return (
+      userChannelTags.find(
+        (t) => t.toLowerCase() === normalizedRaw.toLowerCase(),
+      ) ?? userChannelTags[0]
+    );
+  }
+  return userChannelTags[0];
+}
 async function fetchAllSelectedVideos(
   admin: ReturnType<typeof createAdminClient>,
   selectedChannelIds: string[],
@@ -647,36 +683,13 @@ export async function loadWorkspaceDataForUser(
             nowMs,
           );
 
-      // Tính nhãn hiển thị theo quy tắc Multi-User Dynamic Categories:
-      // - Kênh user gán 1 nhãn -> hiển thị đúng nhãn đó (không cần AI).
-      // - Kênh user gán >= 2 nhãn -> giữ nhãn AI nếu nằm trong danh sách nhãn của kênh, ngược lại lấy nhãn đầu.
-      // - Kênh user chưa gán nhãn nào -> để rỗng (UI hiển thị "Chưa phân loại", tuyệt đối KHÔNG fallback HH2D/Phim AI).
-      // - Video thuộc kho Phim Chiếu Rạp toàn cục (không nằm trong user_channels của user) -> để rỗng.
-      const rawVideoGenre =
-        String(v.detected_genre ?? '').trim() === '2D'
-          ? 'HH2D'
-          : String(v.detected_genre ?? '').trim();
-      const userChannelTags = assignedTagsByChannel.get(v.channel_id);
-      let resolvedGenre = '';
-      if (userChannelTags !== undefined) {
-        if (userChannelTags.length === 0) {
-          resolvedGenre = '';
-        } else if (userChannelTags.length === 1) {
-          resolvedGenre = userChannelTags[0];
-        } else if (
-          rawVideoGenre &&
-          userChannelTags.some(
-            (t) => t.toLowerCase() === rawVideoGenre.toLowerCase(),
-          )
-        ) {
-          resolvedGenre =
-            userChannelTags.find(
-              (t) => t.toLowerCase() === rawVideoGenre.toLowerCase(),
-            ) ?? userChannelTags[0];
-        } else {
-          resolvedGenre = userChannelTags[0];
-        }
-      }
+      const resolvedGenre = resolveVideoGenreForUser(
+        v.detected_genre,
+        v.source_platform === 'facebook' || v.video_id.startsWith('fb_')
+          ? 'facebook'
+          : 'youtube',
+        assignedTagsByChannel.get(v.channel_id),
+      );
 
       return {
         ...v,

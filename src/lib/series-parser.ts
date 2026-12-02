@@ -975,7 +975,17 @@ export function groupVideosIntoSeries(
       seriesTitle: displayTitle,
       channelId: bucket.channelId,
       channelTitle: bucket.channelTitle,
-      detectedGenre: resolvePrimaryGenre(latestEpisode.video.detected_genre),
+      detectedGenre: resolvePrimaryGenre(
+        (latestEpisode.video.detected_genre &&
+        latestEpisode.video.detected_genre.toLowerCase() !== 'chung'
+          ? latestEpisode.video.detected_genre
+          : sortedDesc.find(
+              (ep) =>
+                ep.video.detected_genre &&
+                ep.video.detected_genre.trim() !== '' &&
+                ep.video.detected_genre.toLowerCase() !== 'chung',
+            )?.video.detected_genre) ?? latestEpisode.video.detected_genre,
+      ),
       coverThumbnailUrl: latestEpisode.video.thumbnail_url,
       totalEpisodes: sortedDesc.length,
       totalViews,

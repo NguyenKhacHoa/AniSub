@@ -1,0 +1,391 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  analyzeSeriesCoverage,
+  cleanSeriesTitleFromMetadata,
+  groupVideosIntoSeries,
+  matchExistingSeriesTitle,
+  parseEpisodeInfo,
+} from '@/lib/series-parser';
+import { parseFacebookItemByRegex } from '@/lib/facebook/metadata';
+import { resolveVideoGenreForUser } from '@/lib/workspace/loader';
+import { normalizeFacebookVideoUrl } from '@/app/api/videos/import-facebook/route';
+import {
+  buildFacebookBookmarkletCode,
+  parseBulkFacebookInput,
+} from '@/components/workspace/FacebookImportModal';
+import type { CinemaVideoItem } from '@/types/workspace';
+
+// Mock Auth & Supabase Admin cho các test API route facebook-organize
+const mockVerifyWhitelistedUser = vi.fn();
+const mockFrom = vi.fn();
+
+vi.mock('@/lib/auth/whitelist', () => ({
+  verifyWhitelistedUser: (...args: unknown[]) =>
+    mockVerifyWhitelistedUser(...args),
+}));
+
+vi.mock('@/lib/supabase/server', () => ({
+  createAdminClient: () => ({
+    from: (...args: unknown[]) => mockFrom(...args),
+  }),
+}));
+
+describe('AniSub Facebook Cinema — Automated Test Suite', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+
+  // =========================================================================
+  // 1. Test Parser & Gom nhóm (Series Title, Prefix Match, Episode Label, URL ID)
+  // =========================================================================
+  describe('1. Parser & Gom nhóm Bộ Phim Facebook', () => {
+    it('giữ nguyên nhãn "Mùa 5 - 8" và tách sạch tên phim "[16+] Mùa 5 - 8 | Sơn Hải Tàng Khư..."', () => {
+      const raw = '[16+] Mùa 5 - 8 | Sơn Hải Tàng Khư - Full Thuyết Minh';
+      const parsedEp = parseEpisodeInfo(raw);
+      expect(parsedEp.episodeLabel).toBe('Mùa 5 - 8');
+      expect(parsedEp.episodeStart).toBe(5);
+      expect(parsedEp.episodeEnd).toBe(8);
+
+      const rx = parseFacebookItemByRegex({
+        userPrefix: '',
+        ogTitle: raw,
+        ogDescription: null,
+      });
+      expect(rx.episodeLabel).toBe('Mùa 5 - 8');
+      expect(rx.episodeNumber).toBe(5);
+      expect(rx.seriesTitle).toBe('Sơn Hải Tàng Khư');
+    });
+
+    it('cắt bỏ phụ đề "tóm tắt: Tiêu Trần" và tự gộp tiền tố vào bộ phim gốc đã có', () => {
+      const baseTitle =
+        'Tro Tàn Cửu Châu Ta Xuyên Không Về Cổ Đại Dùng Kiến Thức Hiện Đại Xoay Chuyển Càn Khôn';
+      const dirtyTitle = `${baseTitle} tóm tắt: Tiêu Trần`;
+
+      const cleaned = cleanSeriesTitleFromMetadata(dirtyTitle);
+      expect(cleaned).toBe(baseTitle);
+
+      const matched = matchExistingSeriesTitle(dirtyTitle, [baseTitle]);
+      expect(matched).toBe(baseTitle);
+
+      // Ngay cả khi chuỗi dài hơn có thêm mô tả sau tên gốc -> vẫn khớp tiền tố >= 18 ký tự
+      const longerVariant = `${baseTitle} Phần Kết Cực Mãn Nhãn`;
+      expect(matchExistingSeriesTitle(longerVariant, [baseTitle])).toBe(
+        baseTitle,
+      );
+    });
+
+    it('sinh video_id duy nhất fb_<fbVideoId> cho mọi định dạng URL Facebook', () => {
+      const reel = normalizeFacebookVideoUrl(
+        'https://www.facebook.com/reel/123456789012345/?s=single_unit',
+      );
+      const watch = normalizeFacebookVideoUrl(
+        'https://www.facebook.com/watch/?v=987654321098765',
+      );
+      const video = normalizeFacebookVideoUrl(
+        'https://www.facebook.com/fanpage/videos/555666777888999/',
+      );
+      const fbWatch = normalizeFacebookVideoUrl('https://fb.watch/abcXYZ123/');
+
+      expect(reel?.videoId).toBe('fb_123456789012345');
+      expect(watch?.videoId).toBe('fb_987654321098765');
+      expect(video?.videoId).toBe('fb_555666777888999');
+      expect(fbWatch?.videoId).toBe('fb_w_abcXYZ123');
+      expect(
+        new Set([reel?.videoId, watch?.videoId, video?.videoId, fbWatch?.videoId])
+          .size,
+      ).toBe(4);
+    });
+  });
+
+  // =========================================================================
+  // 2. Test Phát hiện Thiếu & Trùng Mùa
+  // =========================================================================
+  describe('2. Báo cáo Thiếu Mùa & Trùng Nhãn', () => {
+    it('phát hiện chính xác khuyết Mùa 5 và trùng Mùa 6 (2 video) trong lô 1–40', () => {
+      const episodes: Array<{ episodeLabel: string; episodeNumber: number }> = [];
+      for (let i = 1; i <= 40; i += 1) {
+        if (i === 5) continue; // Khuyết Mùa 5
+        episodes.push({ episodeLabel: `Mùa ${i}`, episodeNumber: i });
+      }
+      // Thêm 1 bản trùng Mùa 6 -> tổng 40 phần tử nhưng thiếu 5 và dư 6
+      episodes.push({ episodeLabel: 'Mùa 6', episodeNumber: 6 });
+
+      const report = analyzeSeriesCoverage('Tro Tàn Cửu Châu', episodes);
+      expect(report.unitLabel).toBe('Mùa');
+      expect(report.missingNumbers).toEqual([5]);
+      expect(report.duplicateLabels).toEqual([{ label: 'Mùa 6', count: 2 }]);
+    });
+
+    it('hỗ trợ dải gộp "Mùa 1 - 4", "Mùa 5 - 8", "Mùa 10" và phát hiện khuyết Mùa 9', () => {
+      const report = analyzeSeriesCoverage('Sơn Hải Tàng Khư', [
+        { episodeLabel: 'Mùa 1 - 4', episodeNumber: 1 },
+        { episodeLabel: 'Mùa 5 - 8', episodeNumber: 5 },
+        { episodeLabel: 'Mùa 10', episodeNumber: 10 },
+      ]);
+      expect(report.missingNumbers).toEqual([9]);
+      expect(report.duplicateLabels).toEqual([]);
+    });
+  });
+
+  // =========================================================================
+  // 3. Test Cập nhật & Hiển thị Thể loại Phim AI cho Kho Phim FB
+  // =========================================================================
+  describe('3. Lưu & Hiển thị Thể loại (Phim AI) cho Kho Phim FB', () => {
+    it('ưu tiên lấy trực tiếp thể loại "Phim AI" của video Facebook, không rơi về "Chung" khi thiếu user_channels', () => {
+      expect(resolveVideoGenreForUser('Phim AI', 'facebook', undefined)).toBe(
+        'Phim AI',
+      );
+      expect(resolveVideoGenreForUser('HH2D', 'facebook', [])).toBe('HH2D');
+      expect(resolveVideoGenreForUser('Chung', 'facebook', undefined)).toBe('');
+      // Video YouTube không có trong user_channels vẫn giữ cô lập rỗng
+      expect(resolveVideoGenreForUser('Phim AI', 'youtube', undefined)).toBe('');
+    });
+
+    it('groupVideosIntoSeries giữ nguyên detectedGenre = "Phim AI" cho thẻ phim FB', () => {
+      const fbVideo: CinemaVideoItem = {
+        video_id: 'fb_111222333',
+        channel_id: 'fb_page_demo',
+        channel_title: 'Fanpage Demo',
+        title: 'Sơn Hải Tàng Khư — Mùa 1 - 4',
+        description: null,
+        thumbnail_url: 'https://example.com/thumb.jpg',
+        published_at: new Date().toISOString(),
+        duration_seconds: 0,
+        is_short: false,
+        video_type: 'episode',
+        detected_genre: 'Phim AI',
+        series_name: 'Sơn Hải Tàng Khư',
+        episode_number: 1,
+        episode_label: 'Mùa 1 - 4',
+        youtube_playlist_id: null,
+        playlist_position: 1,
+        ai_summary: null,
+        is_manual_tag: true,
+        source_platform: 'facebook',
+        external_url: 'https://www.facebook.com/reel/111222333',
+        imported_by_user_id: 'user-1',
+        merge_with_youtube: false,
+        progress_seconds: 0,
+        is_completed: false,
+        last_watched_at: null,
+        created_at: new Date().toISOString(),
+      };
+
+      const groups = groupVideosIntoSeries([fbVideo]);
+      expect(groups).toHaveLength(1);
+      expect(groups[0].detectedGenre).toBe('Phim AI');
+    });
+
+    it('PATCH /api/videos/facebook-organize cập nhật đúng videoIds và trả về detected_genre: "Phim AI"', async () => {
+      mockVerifyWhitelistedUser.mockResolvedValue({
+        allowed: true,
+        userId: 'user-1',
+      });
+
+      const updatedRow = {
+        video_id: 'fb_111222333',
+        series_name: 'Sơn Hải Tàng Khư',
+        detected_genre: 'Phim AI',
+        episode_label: 'Mùa 1 - 4',
+        episode_number: 1,
+      };
+
+      mockFrom.mockImplementation(() => ({
+        select: () => ({
+          in: () =>
+            Promise.resolve({
+              data: [
+                {
+                  video_id: 'fb_111222333',
+                  source_platform: 'facebook',
+                  imported_by_user_id: 'user-1',
+                },
+              ],
+              error: null,
+            }),
+        }),
+        update: (payload: Record<string, unknown>) => ({
+          eq: () => ({
+            select: () =>
+              Promise.resolve({
+                data: [{ ...updatedRow, ...payload }],
+                error: null,
+              }),
+          }),
+        }),
+      }));
+
+      const { PATCH } = await import('@/app/api/videos/facebook-organize/route');
+      const req = new Request('http://localhost/api/videos/facebook-organize', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          updates: [
+            {
+              videoId: 'fb_111222333',
+              seriesName: 'Sơn Hải Tàng Khư',
+              category: 'Phim AI',
+              episodeLabel: 'Mùa 1 - 4',
+              episodeNumber: 1,
+            },
+          ],
+        }),
+      });
+
+      const res = await PATCH(req);
+      expect(res.status).toBe(200);
+      const data = (await res.json()) as {
+        ok: boolean;
+        updatedCount: number;
+        updatedVideos: Array<{ video_id: string; detected_genre: string }>;
+      };
+      expect(data.ok).toBe(true);
+      expect(data.updatedCount).toBe(1);
+      expect(data.updatedVideos[0].detected_genre).toBe('Phim AI');
+    });
+  });
+
+  // =========================================================================
+  // 4. Test Xóa Bộ / Tập (Kiểm tra deletedCount > 0 & 404 nếu xóa 0 dòng)
+  // =========================================================================
+  describe('4. Xóa Bộ / Tập Facebook (DELETE /api/videos/facebook-organize)', () => {
+    it('xác nhận xóa thành công với deletedCount > 0', async () => {
+      mockVerifyWhitelistedUser.mockResolvedValue({
+        allowed: true,
+        userId: 'user-1',
+      });
+
+      mockFrom.mockImplementation(() => ({
+        select: () => ({
+          in: () =>
+            Promise.resolve({
+              data: [
+                {
+                  video_id: 'fb_101',
+                  source_platform: 'facebook',
+                  imported_by_user_id: 'user-1',
+                },
+                {
+                  video_id: 'fb_102',
+                  source_platform: 'facebook',
+                  imported_by_user_id: 'user-1',
+                },
+              ],
+              error: null,
+            }),
+        }),
+        delete: () => ({
+          in: () => ({
+            select: () =>
+              Promise.resolve({
+                data: [{ video_id: 'fb_101' }, { video_id: 'fb_102' }],
+                error: null,
+              }),
+          }),
+        }),
+      }));
+
+      const { DELETE } = await import(
+        '@/app/api/videos/facebook-organize/route'
+      );
+      const req = new Request('http://localhost/api/videos/facebook-organize', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ videoIds: ['fb_101', 'fb_102'] }),
+      });
+
+      const res = await DELETE(req);
+      expect(res.status).toBe(200);
+      const data = (await res.json()) as {
+        ok: boolean;
+        deletedCount: number;
+        deletedIds: string[];
+      };
+      expect(data.ok).toBe(true);
+      expect(data.deletedCount).toBe(2);
+      expect(data.deletedIds).toEqual(['fb_101', 'fb_102']);
+    });
+
+    it('trả về 404 nếu DB xóa 0 dòng (không nuốt lỗi âm thầm)', async () => {
+      mockVerifyWhitelistedUser.mockResolvedValue({
+        allowed: true,
+        userId: 'user-1',
+      });
+
+      mockFrom.mockImplementation(() => ({
+        select: () => ({
+          in: () =>
+            Promise.resolve({
+              data: [
+                {
+                  video_id: 'fb_999',
+                  source_platform: 'facebook',
+                  imported_by_user_id: 'user-1',
+                },
+              ],
+              error: null,
+            }),
+        }),
+        delete: () => ({
+          in: () => ({
+            select: () => Promise.resolve({ data: [], error: null }),
+          }),
+        }),
+      }));
+
+      const { DELETE } = await import(
+        '@/app/api/videos/facebook-organize/route'
+      );
+      const req = new Request('http://localhost/api/videos/facebook-organize', {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ videoIds: ['fb_999'] }),
+      });
+
+      const res = await DELETE(req);
+      expect(res.status).toBe(404);
+    });
+  });
+
+  // =========================================================================
+  // 5. Test Giải mã Bookmarklet Payload tiếng Việt & Cấu trúc Bookmarklet
+  // =========================================================================
+  describe('5. Giải mã Bookmarklet Payload & Cơ chế Clipboard + Clean URL', () => {
+    it('giải mã chuẩn xác chuỗi ANISUB_FB_IMPORT:... tiếng Việt có dấu', () => {
+      const payloadStr =
+        'ANISUB_FB_IMPORT:' +
+        JSON.stringify({
+          targetSeriesTitle: 'Sơn Hải Tàng Khư',
+          items: [
+            {
+              url: 'https://www.facebook.com/reel/123456789012345',
+              title: '[16+] Mùa 5 - 8 | Sơn Hải Tàng Khư — Thuyết Minh Full',
+              thumbnail: 'https://scontent.xx.fbcdn.net/cover.jpg',
+              author: 'Rạp Phim Hoạt Hình 2D',
+              durationText: '02:15:30',
+            },
+          ],
+        });
+
+      const parsed = parseBulkFacebookInput(payloadStr);
+      expect(parsed.isClipboardPayload).toBe(true);
+      expect(parsed.embeddedSeriesTitle).toBe('Sơn Hải Tàng Khư');
+      expect(parsed.items).toHaveLength(1);
+      expect(parsed.items[0].title).toBe(
+        '[16+] Mùa 5 - 8 | Sơn Hải Tàng Khư — Thuyết Minh Full',
+      );
+      expect(parsed.items[0].author).toBe('Rạp Phim Hoạt Hình 2D');
+      expect(parsed.items[0].durationText).toBe('02:15:30');
+    });
+
+    it('sinh mã Bookmarklet 1 dòng sạch, không dùng fetch() và mở URL /?fb_clipboard=1', () => {
+      const code = buildFacebookBookmarkletCode('https://anisub.vercel.app');
+      expect(code.startsWith('javascript:')).toBe(true);
+      expect(code.includes('\n')).toBe(false);
+      const decoded = decodeURIComponent(code.slice('javascript:'.length));
+      expect(decoded).toContain('/?fb_clipboard=1');
+      expect(decoded).toContain('ANISUB_FB_IMPORT:');
+      expect(decoded).not.toContain('fetch(');
+    });
+  });
+});

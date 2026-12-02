@@ -287,6 +287,14 @@ export async function PATCH(request: Request) {
     (u) => !u.delete && allowedIds.has(u.videoId),
   );
 
+  const updatedVideos: Array<{
+    video_id: string;
+    series_name: string | null;
+    detected_genre: string | null;
+    episode_label?: string | null;
+    episode_number: number | null;
+  }> = [];
+
   for (const item of editItems) {
     const rawPayload: Record<string, unknown> = {};
     if (typeof item.title === 'string' && item.title.trim()) {
@@ -318,8 +326,10 @@ export async function PATCH(request: Request) {
           : null;
     }
     if (item.category !== undefined) {
-      rawPayload.detected_genre = item.category?.trim() || null;
-      rawPayload.is_manual_tag = Boolean(item.category?.trim());
+      const cleanCat = item.category?.trim() || '';
+      rawPayload.detected_genre =
+        cleanCat && cleanCat.toLowerCase() !== 'chung' ? cleanCat : null;
+      rawPayload.is_manual_tag = Boolean(rawPayload.detected_genre);
     }
     if (item.thumbnailUrl !== undefined) {
       rawPayload.thumbnail_url = item.thumbnailUrl?.trim() || null;
@@ -337,13 +347,25 @@ export async function PATCH(request: Request) {
       }
       if (Object.keys(cleanPayload).length === 0) break;
 
+      const selectCols = [
+        'video_id',
+        'series_name',
+        'detected_genre',
+        'episode_number',
+      ]
+        .concat(droppedCols.has('episode_label') ? [] : ['episode_label'])
+        .join(', ');
+
       const res = await admin
         .from('videos')
         .update(cleanPayload as never)
-        .eq('video_id', item.videoId);
+        .eq('video_id', item.videoId)
+        .select(selectCols);
 
       if (!res.error) {
         updatedCount += 1;
+        const rows = (res.data ?? []) as unknown as typeof updatedVideos;
+        updatedVideos.push(...rows);
         break;
       }
 
@@ -367,6 +389,7 @@ export async function PATCH(request: Request) {
   return NextResponse.json({
     ok: true,
     updatedCount,
+    updatedVideos,
     deletedCount,
     deletedIds,
     warning,
