@@ -88,7 +88,7 @@ export function sanitizeFacebookAuthorName(
  * Parse thời lượng thật từ Bookmarklet (số giây hoặc chuỗi "02:45:10" / "45:10").
  * Nếu không có thời lượng thật -> trả về 0 (tuyệt đối không gán giả 900s / 15:00).
  */
-function parseFacebookDurationSeconds(
+export function parseFacebookDurationSeconds(
   durationSeconds?: number,
   durationText?: string,
 ): number {
@@ -348,7 +348,7 @@ export async function POST(request: Request) {
           }
         }
 
-        const thumbnailUrl = entry.bookmarkletThumb || og.ogImage || null;
+        const thumbnailUrl = og.ogImage || entry.bookmarkletThumb || null;
         const authorName =
           sanitizeFacebookAuthorName(entry.bookmarkletAuthor) ||
           sanitizeFacebookAuthorName(og.authorName) ||
@@ -392,10 +392,12 @@ export async function POST(request: Request) {
 
   const admin = createAdminClient();
 
-  // Tải danh sách phim Facebook hiện có của user trong DB để so khớp tiền tố thông minh & tính báo cáo độ phủ
+  // Tải danh sách phim Facebook hiện có của user trong DB để so khớp tiền tố thông minh, kế thừa ảnh bìa & tính báo cáo độ phủ
   const { data: existingFbRowsRaw } = await admin
     .from('videos')
-    .select('video_id, series_name, episode_label, episode_number')
+    .select(
+      'video_id, series_name, episode_label, episode_number, thumbnail_url',
+    )
     .eq('source_platform', 'facebook')
     .eq('imported_by_user_id', resolvedUserId)
     .limit(2000);
@@ -405,13 +407,19 @@ export async function POST(request: Request) {
     series_name: string | null;
     episode_label: string | null;
     episode_number: number | null;
+    thumbnail_url?: string | null;
   }>;
 
   const existingSeriesTitles = Array.from(
     new Set(
       existingFbRows
         .map((r) => (r.series_name || '').trim())
-        .filter((t) => t.length >= 3),
+        .filter(
+          (t) =>
+            t.length >= 3 &&
+            t !== 'Video Facebook chưa phân loại' &&
+            t !== 'Bộ phim Facebook',
+        ),
     ),
   );
 
@@ -431,7 +439,11 @@ export async function POST(request: Request) {
   const needsAiRefine =
     !optionalTargetSeries &&
     (enrichedItems.length >= 2 ||
-      regexParsed.some((r) => r.seriesTitle === 'Bộ phim Facebook'));
+      regexParsed.some(
+        (r) =>
+          r.seriesTitle === 'Video Facebook chưa phân loại' ||
+          r.seriesTitle === 'Bộ phim Facebook',
+      ));
 
   const aiParsedMap = needsAiRefine
     ? await refineFacebookBatchWithGemini(
@@ -447,6 +459,7 @@ export async function POST(request: Request) {
     : new Map();
 
   // Gom nhóm nhất quán theo normalized_series_title + So khớp tiền tố thông minh với bộ phim đã có trong DB & trong cùng lô
+  // TUYỆT ĐỐI không nhét bừa video rỗng tên vào một bộ phim khác
   const canonicalSeriesBySlug = new Map<string, string>();
   const batchCanonicalTitles: string[] = [...existingSeriesTitles];
 
@@ -454,29 +467,37 @@ export async function POST(request: Request) {
     const aiItem = aiParsedMap.get(it.index);
     const rxItem = regexParsed[idx];
 
+    const isPlaceholder = (t: string | undefined | null) =>
+      !t ||
+      t === 'Video Facebook chưa phân loại' ||
+      t === 'Bộ phim Facebook';
+
     const rawCandidate =
       optionalTargetSeries ||
-      aiItem?.seriesTitle ||
-      rxItem.seriesTitle ||
-      it.authorName ||
-      'Bộ phim Facebook';
+      (!isPlaceholder(aiItem?.seriesTitle) ? aiItem!.seriesTitle : '') ||
+      (!isPlaceholder(rxItem.seriesTitle) ? rxItem.seriesTitle : '') ||
+      'Video Facebook chưa phân loại';
 
     const cleanedCandidate =
       optionalTargetSeries ||
-      cleanSeriesTitleFromMetadata(rawCandidate) ||
-      rawCandidate;
+      (rawCandidate === 'Video Facebook chưa phân loại'
+        ? rawCandidate
+        : cleanSeriesTitleFromMetadata(rawCandidate) || rawCandidate);
 
-    // Ưu tiên khớp vào bộ phim đã có trong DB / đã xuất hiện trong lô (khớp chính xác hoặc tiền tố >= 18 ký tự)
+    // Ưu tiên khớp vào bộ phim đã có trong DB / đã xuất hiện trong lô (khớp chính xác, >= 80% từ khóa hoặc tiền tố >= 18 ký tự)
     const matchedCanonical =
       optionalTargetSeries ||
-      matchExistingSeriesTitle(cleanedCandidate, batchCanonicalTitles) ||
-      cleanedCandidate;
+      (cleanedCandidate === 'Video Facebook chưa phân loại'
+        ? cleanedCandidate
+        : matchExistingSeriesTitle(cleanedCandidate, batchCanonicalTitles) ||
+          cleanedCandidate);
 
-    const slug = normalizeSeriesSlug(matchedCanonical) || 'bo-phim-facebook';
+    const slug =
+      normalizeSeriesSlug(matchedCanonical) || 'video-facebook-chua-phan-loai';
     if (!canonicalSeriesBySlug.has(slug)) {
       canonicalSeriesBySlug.set(slug, matchedCanonical);
       if (
-        matchedCanonical !== 'Bộ phim Facebook' &&
+        matchedCanonical !== 'Video Facebook chưa phân loại' &&
         !batchCanonicalTitles.includes(matchedCanonical)
       ) {
         batchCanonicalTitles.push(matchedCanonical);
@@ -495,24 +516,18 @@ export async function POST(request: Request) {
     };
   });
 
-  // Nếu cả lô có chung 1 Fanpage và một số mục bị thiếu tên phim gốc -> gom chung theo tên phim hợp lệ đầu tiên trong lô
-  const firstValidSeries = resolvedItems.find(
-    (r) => r.unifiedSeriesTitle !== 'Bộ phim Facebook',
-  )?.unifiedSeriesTitle;
-  if (firstValidSeries) {
-    for (const r of resolvedItems) {
-      if (r.unifiedSeriesTitle === 'Bộ phim Facebook') {
-        r.unifiedSeriesTitle = firstValidSeries;
-        r.unifiedSeriesSlug = normalizeSeriesSlug(firstValidSeries);
-      }
-    }
-  }
-
-  // Kế thừa ảnh bìa đầu tiên có trong lô cho các tập cùng bộ chưa có ảnh bìa
+  // Kế thừa ảnh bìa từ bất kỳ tập nào đã có ảnh trong cùng bộ phim (ưu tiên tập cùng lô -> tập cũ trong DB cùng bộ)
   const thumbBySeriesSlug = new Map<string, string>();
   for (const r of resolvedItems) {
     if (r.thumbnailUrl && !thumbBySeriesSlug.has(r.unifiedSeriesSlug)) {
       thumbBySeriesSlug.set(r.unifiedSeriesSlug, r.thumbnailUrl);
+    }
+  }
+  for (const existing of existingFbRows) {
+    if (!existing.series_name || !existing.thumbnail_url) continue;
+    const existingSlug = normalizeSeriesSlug(existing.series_name);
+    if (existingSlug && !thumbBySeriesSlug.has(existingSlug)) {
+      thumbBySeriesSlug.set(existingSlug, existing.thumbnail_url);
     }
   }
 

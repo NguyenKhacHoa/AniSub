@@ -215,14 +215,40 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
 
-  let body: { updates?: FacebookOrganizeUpdateItem[] };
+  let body: {
+    updates?: FacebookOrganizeUpdateItem[];
+    videoIds?: string[];
+    category?: string | null;
+    seriesName?: string | null;
+    thumbnailUrl?: string | null;
+    mergeWithYoutube?: boolean;
+  };
   try {
-    body = (await request.json()) as { updates?: FacebookOrganizeUpdateItem[] };
+    body = (await request.json()) as typeof body;
   } catch {
     return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
   }
 
-  const updates = Array.isArray(body.updates) ? body.updates : [];
+  let updates: FacebookOrganizeUpdateItem[] = Array.isArray(body.updates)
+    ? body.updates
+    : [];
+
+  if (
+    updates.length === 0 &&
+    Array.isArray(body.videoIds) &&
+    body.videoIds.length > 0
+  ) {
+    updates = body.videoIds
+      .map((id) => (typeof id === 'string' ? id.trim() : ''))
+      .filter(Boolean)
+      .map((videoId) => ({
+        videoId,
+        category: body.category,
+        seriesName: body.seriesName,
+        thumbnailUrl: body.thumbnailUrl,
+        mergeWithYoutube: body.mergeWithYoutube,
+      }));
+  }
   if (updates.length === 0) {
     return NextResponse.json(
       { error: 'Không có thay đổi nào để lưu.' },

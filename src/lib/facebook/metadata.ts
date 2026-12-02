@@ -341,7 +341,7 @@ export function parseFacebookItemByRegex(params: {
   const seriesTitle =
     candidates.find((c) => c.length >= 2) ||
     params.fallbackSeriesTitle?.trim() ||
-    'Bộ phim Facebook';
+    'Video Facebook chưa phân loại';
 
   return {
     seriesTitle,

@@ -321,8 +321,11 @@ export function cleanSeriesTitleFromMetadata(rawTitle: string): string {
 }
 
 /**
- * So khớp tiền tố / bao hàm thông minh giữa tên bộ phim mới với danh sách bộ phim đã có.
- * Nếu tên mới chứa trọn vẹn tên bộ đã có (hoặc ngược lại) và phần trùng khớp >= 18 ký tự -> tự gộp vào bộ gốc đã có.
+ * So khớp tiền tố / độ tương đồng thông minh giữa tên bộ phim mới với danh sách bộ phim đã có.
+ * - Khớp chính xác slug -> gộp.
+ * - Khớp bao hàm / tiền tố với phần trùng khớp >= 18 ký tự -> gộp.
+ * - Độ tương đồng từ khóa (Jaccard) >= 80% trên tên có >= 3 từ -> gộp.
+ * - Khác tên phim (vd "Tro Tàn Cửu Châu" vs "Thái Huyền Thai Châu Truyện") -> TUYỆT ĐỐI trả về null (tách riêng 2 bộ).
  */
 export function matchExistingSeriesTitle(
   candidateTitle: string,
@@ -331,7 +334,11 @@ export function matchExistingSeriesTitle(
   const candidateSlug = normalizeSeriesSlug(candidateTitle);
   if (!candidateSlug) return null;
 
-  let bestMatch: { title: string; slugLen: number } | null = null;
+  const candidateTokens = new Set(
+    candidateSlug.split(' ').filter((w) => w.length >= 2),
+  );
+
+  let bestMatch: { title: string; score: number } | null = null;
 
   for (const existing of existingTitles) {
     const existingSlug = normalizeSeriesSlug(existing);
@@ -347,8 +354,28 @@ export function matchExistingSeriesTitle(
       (candidateSlug.includes(existingSlug) ||
         existingSlug.includes(candidateSlug))
     ) {
-      if (!bestMatch || existingSlug.length > bestMatch.slugLen) {
-        bestMatch = { title: existing, slugLen: existingSlug.length };
+      const score = 1000 + shorterLen;
+      if (!bestMatch || score > bestMatch.score) {
+        bestMatch = { title: existing, score };
+      }
+      continue;
+    }
+
+    const existingTokens = new Set(
+      existingSlug.split(' ').filter((w) => w.length >= 2),
+    );
+    if (candidateTokens.size >= 3 && existingTokens.size >= 3) {
+      let inter = 0;
+      for (const tok of candidateTokens) {
+        if (existingTokens.has(tok)) inter += 1;
+      }
+      const union = candidateTokens.size + existingTokens.size - inter;
+      const jaccard = union > 0 ? inter / union : 0;
+      if (jaccard >= 0.8) {
+        const score = jaccard * 100;
+        if (!bestMatch || score > bestMatch.score) {
+          bestMatch = { title: existing, score };
+        }
       }
     }
   }
@@ -990,7 +1017,11 @@ export function groupVideosIntoSeries(
                 ep.video.detected_genre.toLowerCase() !== 'chung',
             )?.video.detected_genre) ?? latestEpisode.video.detected_genre,
       ),
-      coverThumbnailUrl: latestEpisode.video.thumbnail_url,
+      coverThumbnailUrl:
+        latestEpisode.video.thumbnail_url ||
+        sortedDesc.find((ep) => Boolean(ep.video.thumbnail_url))?.video
+          .thumbnail_url ||
+        null,
       totalEpisodes: sortedDesc.length,
       totalViews,
       hotBadge,

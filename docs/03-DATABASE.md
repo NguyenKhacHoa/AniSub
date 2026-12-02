@@ -168,6 +168,7 @@ CREATE TABLE public.videos (
 );
 
 -- Migration bổ sung cột cho bảng videos:
+-- ALTER TABLE public.videos ADD COLUMN IF NOT EXISTS episode_label TEXT;
 -- ALTER TABLE public.videos ADD COLUMN IF NOT EXISTS source_platform TEXT DEFAULT 'youtube';
 -- ALTER TABLE public.videos ADD COLUMN IF NOT EXISTS external_url TEXT;
 -- ALTER TABLE public.videos ADD COLUMN IF NOT EXISTS imported_by_user_id UUID REFERENCES public.profiles(id) ON DELETE SET NULL;

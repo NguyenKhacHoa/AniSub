@@ -10,6 +10,7 @@ import { parseFacebookItemByRegex } from '@/lib/facebook/metadata';
 import { resolveVideoGenreForUser } from '@/lib/workspace/loader';
 import {
   normalizeFacebookVideoUrl,
+  parseFacebookDurationSeconds,
   sanitizeFacebookAuthorName,
 } from '@/app/api/videos/import-facebook/route';
 import {
@@ -100,6 +101,32 @@ describe('AniSub Facebook Cinema — Automated Test Suite', () => {
       expect(m4.episodeLabel).toBe('Mùa 4');
       expect(m2Comma.seriesTitle).toBe('Thái Huyền Thai Châu Truyện');
       expect(m2Comma.episodeLabel).toBe('Mùa 2');
+    });
+
+    it('chống gộp nhầm 2 bộ phim khác tên (Tro Tàn Cửu Châu vs Thái Huyền Thai Châu Truyện) và đặt tên tạm khi rỗng', () => {
+      const s1 =
+        'Tro Tàn Cửu Châu Ta Xuyên Không Về Cổ Đại Dùng Kiến Thức Hiện Đại Xoay Chuyển Càn Khôn';
+      const s2 = 'Thái Huyền Thai Châu Truyện';
+      expect(matchExistingSeriesTitle(s2, [s1])).toBeNull();
+      expect(matchExistingSeriesTitle(s1, [s2])).toBeNull();
+
+      // URL không có tiêu đề -> đặt tên tạm "Video Facebook chưa phân loại"
+      const unnamed = parseFacebookItemByRegex({
+        userPrefix: '',
+        ogTitle: null,
+        ogDescription: null,
+      });
+      expect(unnamed.seriesTitle).toBe('Video Facebook chưa phân loại');
+
+      // Giữ nguyên dải "Tập 1-25" không bị cắt mất
+      const epRange = parseFacebookItemByRegex({
+        userPrefix: '',
+        ogTitle: 'Tập 1 - 25 | Kiếm Lai Thuyết Minh',
+        ogDescription: null,
+      });
+      expect(epRange.episodeLabel).toBe('Tập 1-25');
+      expect(epRange.episodeNumber).toBe(1);
+      expect(epRange.seriesTitle).toBe('Kiếm Lai');
     });
 
     it('lọc bỏ các tên kênh UI rác của Facebook ("Đoạn chat", "Facebook", "Watch", "Reels")', () => {
@@ -213,6 +240,60 @@ describe('AniSub Facebook Cinema — Automated Test Suite', () => {
       const groups = groupVideosIntoSeries([fbVideo]);
       expect(groups).toHaveLength(1);
       expect(groups[0].detectedGenre).toBe('Phim AI');
+    });
+
+    it('kế thừa thumbnail_url từ tập có ảnh trong cùng bộ và không bao giờ sinh duration_seconds = 900 giả', () => {
+      const ep1WithThumb: CinemaVideoItem = {
+        video_id: 'fb_201',
+        channel_id: 'fb_page_demo',
+        channel_title: 'Fanpage Demo',
+        title: 'Tro Tàn Cửu Châu — Mùa 1',
+        description: null,
+        thumbnail_url: 'https://scontent.xx.fbcdn.net/real-poster.jpg',
+        published_at: '2026-01-01T00:00:00.000Z',
+        duration_seconds: 0,
+        is_short: false,
+        video_type: 'episode',
+        detected_genre: 'Phim AI',
+        series_name: 'Tro Tàn Cửu Châu',
+        episode_number: 1,
+        episode_label: 'Mùa 1',
+        youtube_playlist_id: null,
+        playlist_position: 1,
+        ai_summary: null,
+        is_manual_tag: true,
+        source_platform: 'facebook',
+        external_url: 'https://www.facebook.com/reel/201',
+        imported_by_user_id: 'user-1',
+        merge_with_youtube: false,
+        progress_seconds: 0,
+        is_completed: false,
+        last_watched_at: null,
+        created_at: '2026-01-01T00:00:00.000Z',
+      };
+      const ep40NoThumb: CinemaVideoItem = {
+        ...ep1WithThumb,
+        video_id: 'fb_240',
+        title: 'Tro Tàn Cửu Châu — Mùa 40',
+        thumbnail_url: null,
+        published_at: '2026-01-40T00:00:00.000Z'.replace('40', '20'),
+        episode_number: 40,
+        episode_label: 'Mùa 40',
+        playlist_position: 40,
+        external_url: 'https://www.facebook.com/reel/240',
+      };
+
+      const groups = groupVideosIntoSeries([ep1WithThumb, ep40NoThumb]);
+      expect(groups).toHaveLength(1);
+      expect(groups[0].coverThumbnailUrl).toBe(
+        'https://scontent.xx.fbcdn.net/real-poster.jpg',
+      );
+
+      // Thời lượng thiếu -> phải là 0, tuyệt đối không phải 900 (15:00)
+      expect(parseFacebookDurationSeconds(undefined, undefined)).toBe(0);
+      expect(parseFacebookDurationSeconds(0, '')).toBe(0);
+      expect(parseFacebookDurationSeconds(undefined, '02:45:10')).toBe(9910);
+      expect(parseFacebookDurationSeconds(5400, undefined)).toBe(5400);
     });
 
     it('PATCH /api/videos/facebook-organize cập nhật đúng videoIds và trả về detected_genre: "Phim AI"', async () => {
