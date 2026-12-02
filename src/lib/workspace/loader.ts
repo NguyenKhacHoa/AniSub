@@ -1,5 +1,4 @@
 import { createAdminClient } from '@/lib/supabase/server';
-import { getAdminEmail } from '@/lib/auth/whitelist';
 import {
   UNASSIGNED_CATEGORY_LABEL,
   computeChannelHotnessBaselines,
@@ -748,43 +747,14 @@ export async function loadWorkspaceDataForUser(
 }
 
 /**
- * Tải Kho Phim Dùng Chung (Shared Catalog — YouTube + Phim Chiếu Rạp + Kho Phim FB) do Admin tuyển chọn
- * cho Bạn bè (Viewer đã đăng nhập) hoặc Khách (Guest chưa đăng nhập):
- * - Danh mục kênh, thể loại và phim lấy từ tài khoản Admin (`ADMIN_EMAIL`).
- * - Tiến độ xem (`watch_progress`), Theo dõi bộ (`user_series_status`) và Xem sau (`user_watch_later`)
- *   vẫn gắn chặt theo `viewerUserId` riêng (hoặc để trống cho Khách tự lưu bằng `localStorage`).
+ * Tải riêng Kho Phim FB công khai (Public Read-Only) cho Khách chưa đăng nhập (Guest):
+ * - Chỉ trả về các video `source_platform = 'facebook'` do Admin đã import & phân loại (kèm danh mục thể loại đang có trên phim FB).
+ * - TUYỆT ĐỐI KHÔNG trả về `user_channels` hay video YouTube riêng tư của Admin.
  */
-export async function loadSharedCatalogForViewer(
-  viewerUserId: string | null,
-  options?: { initialLimit?: number },
-): Promise<LoadedWorkspaceData> {
+export async function loadPublicFacebookCatalogForGuest(): Promise<LoadedWorkspaceData> {
   const admin = createAdminClient();
-  const adminEmail = getAdminEmail();
 
-  let ownerUserId: string | null = null;
-  try {
-    const { data: adminProfile } = await admin
-      .from('profiles')
-      .select('id')
-      .ilike('email', adminEmail)
-      .maybeSingle();
-    ownerUserId = adminProfile?.id ?? null;
-
-    // Fallback nếu chưa tìm thấy theo ADMIN_EMAIL: lấy user đầu tiên có user_channels đang bật
-    if (!ownerUserId) {
-      const { data: anyOwner } = await admin
-        .from('user_channels')
-        .select('user_id')
-        .eq('is_selected', true)
-        .limit(1)
-        .maybeSingle();
-      ownerUserId = anyOwner?.user_id ?? null;
-    }
-  } catch {
-    ownerUserId = null;
-  }
-
-  if (!ownerUserId) {
+  if (missingVideoColumnsCache.has('source_platform')) {
     return {
       channels: [],
       categories: [],
@@ -797,8 +767,96 @@ export async function loadSharedCatalogForViewer(
     };
   }
 
-  return loadWorkspaceDataForUser(ownerUserId, {
-    ...options,
-    viewerUserIdOverride: viewerUserId,
+  let fbRows: RawVideoRow[] = [];
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    const res = await admin
+      .from('videos')
+      .select(buildAvailableVideoSelect())
+      .eq('source_platform', 'facebook')
+      .order('published_at', { ascending: false })
+      .limit(1000);
+    if (!res.error) {
+      fbRows = (res.data ?? []) as unknown as RawVideoRow[];
+      break;
+    }
+    const missingCol = extractMissingColumn(res.error.message);
+    if (missingCol && !missingVideoColumnsCache.has(missingCol)) {
+      missingVideoColumnsCache.add(missingCol);
+      if (missingCol === 'source_platform') break;
+      continue;
+    }
+    break;
+  }
+
+  const validRows = fbRows.filter((v) => v.is_unavailable !== true);
+  const channelIds = Array.from(new Set(validRows.map((v) => v.channel_id)));
+  const channelTitleMap = new Map<string, string>();
+
+  if (channelIds.length > 0) {
+    const { data: chRows } = await admin
+      .from('channels')
+      .select('channel_id, title')
+      .in('channel_id', channelIds);
+    for (const ch of chRows ?? []) {
+      channelTitleMap.set(ch.channel_id, ch.title);
+    }
+  }
+
+  const distinctCategoryNames = new Set<string>();
+  const videos: CinemaVideoItem[] = validRows.map((v) => {
+    const resolvedGenre = resolveVideoGenreForUser(
+      v.detected_genre,
+      'facebook',
+      undefined,
+    );
+    if (resolvedGenre) {
+      distinctCategoryNames.add(resolvedGenre);
+    }
+
+    return {
+      ...v,
+      description: v.description ?? null,
+      ai_summary: v.ai_summary ?? null,
+      youtube_playlist_id: v.youtube_playlist_id ?? null,
+      playlist_position: v.playlist_position ?? null,
+      view_count: v.view_count ?? 0,
+      like_count: v.like_count ?? 0,
+      comment_count: v.comment_count ?? 0,
+      hot_badge: normalizeHotBadge(v.hot_badge),
+      hot_score: typeof v.hot_score === 'number' ? v.hot_score : 0,
+      is_upcoming: v.is_upcoming === true,
+      scheduled_start_at: v.scheduled_start_at ?? null,
+      source_platform: 'facebook',
+      external_url: v.external_url ?? null,
+      imported_by_user_id: v.imported_by_user_id ?? null,
+      merge_with_youtube: false,
+      episode_label: v.episode_label ?? null,
+      detected_genre: resolvedGenre,
+      channel_title: channelTitleMap.get(v.channel_id) ?? 'Facebook Video',
+      progress_seconds: 0,
+      is_completed: false,
+      last_watched_at: null,
+    };
   });
+
+  const palette = ['violet', 'sky', 'emerald', 'amber', 'rose', 'cyan'] as const;
+  const categories: UserCategoryItem[] = Array.from(distinctCategoryNames).map(
+    (name, idx) => ({
+      id: `guest-fb-cat-${idx}`,
+      name,
+      color: palette[idx % palette.length],
+      sort_order: idx,
+    }),
+  );
+
+  return {
+    channels: [],
+    categories,
+    videos,
+    seriesStatuses: {},
+    watchLaterIds: [],
+    totalVideosCount: videos.length,
+    hasMoreVideos: false,
+    lastSyncedAt: null,
+  };
 }

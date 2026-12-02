@@ -3226,7 +3226,11 @@ export function UnifiedCinemaWorkspace({
               availableCategories={activeChannelCategories}
               selectedChannelCount={selectedChannelIds.size}
               queueCount={watchQueue.length}
-              onOpenVault={isAdmin ? () => setIsVaultOpen(true) : undefined}
+              onOpenVault={
+                authStatus === 'authenticated'
+                  ? () => setIsVaultOpen(true)
+                  : undefined
+              }
               onOpenFacebookImport={
                 isAdmin
                   ? () => {
@@ -3270,14 +3274,14 @@ export function UnifiedCinemaWorkspace({
                   : isDeltaSyncing
               }
               onTriggerDeltaSync={
-                isAdmin
-                  ? viewMode === 'theatrical'
+                viewMode === 'theatrical'
+                  ? authStatus === 'authenticated'
                     ? () => void runTheatricalDiscover(true, true, false)
-                    : authStatus === 'authenticated' &&
-                        selectedChannelIds.size > 0
-                      ? () => void runDeltaSync(true)
-                      : undefined
-                  : undefined
+                    : undefined
+                  : authStatus === 'authenticated' &&
+                      selectedChannelIds.size > 0
+                    ? () => void runDeltaSync(true)
+                    : undefined
               }
             />
           )}
@@ -3285,7 +3289,7 @@ export function UnifiedCinemaWorkspace({
 
         {/* Lịch công chiếu sắp ra mắt (`Upcoming Premieres`) — chỉ hiển thị khi có ít nhất 1 video is_upcoming */}
         {(!activeVideo || isPlayerMinimized) &&
-          (authStatus === 'authenticated' || allVideos.length > 0) &&
+          authStatus === 'authenticated' &&
           viewMode === 'cinema' &&
           upcomingPremiereVideos.length > 0 && (
             <UpcomingPremieresShelf
@@ -3296,7 +3300,7 @@ export function UnifiedCinemaWorkspace({
 
         {/* Thanh "Xem Tiếp" (Continue Watching Shelf) ngay dưới Command Hub ở tab Tất cả & Tập mới */}
         {(!activeVideo || isPlayerMinimized) &&
-          (authStatus === 'authenticated' || allVideos.length > 0) &&
+          authStatus === 'authenticated' &&
           viewMode === 'cinema' &&
           (videoType === 'all' || videoType === 'episode') &&
           continueWatchingVideos.length > 0 && (
@@ -3307,7 +3311,7 @@ export function UnifiedCinemaWorkspace({
             />
           )}
 
-        {(authStatus === 'authenticated' || allVideos.length > 0) &&
+        {(authStatus === 'authenticated' || viewMode === 'facebook') &&
         viewMode === 'facebook' &&
         facebookVideos.length === 0 ? (
           <section
@@ -3335,13 +3339,13 @@ export function UnifiedCinemaWorkspace({
               </button>
             )}
           </section>
-        ) : (authStatus === 'authenticated' || allVideos.length > 0) &&
-          ((viewMode === 'cinema' &&
+        ) : (authStatus === 'authenticated' &&
+            viewMode === 'cinema' &&
             videoType === 'episode' &&
             selectedChannelIds.size > 0) ||
-            (viewMode === 'facebook' &&
-              videoType !== 'full_movie' &&
-              filteredSeriesGroups.length > 0)) ? (
+          (viewMode === 'facebook' &&
+            videoType !== 'full_movie' &&
+            filteredSeriesGroups.length > 0) ? (
           <SeriesGrid
             seriesList={filteredSeriesGroups}
             activeSeriesKey={activeSeriesKey}
@@ -3355,12 +3359,16 @@ export function UnifiedCinemaWorkspace({
             onSelectSeries={handleSelectSeries}
             onUpdateSeriesStatus={handleUpdateSeriesStatus}
             onVideoUnavailable={handleVideoUnavailable}
-            onOpenVault={isAdmin ? () => setIsVaultOpen(true) : undefined}
+            onOpenVault={
+              authStatus === 'authenticated'
+                ? () => setIsVaultOpen(true)
+                : undefined
+            }
           />
         ) : (
           <StructuredCinemaRows
             authStatus={
-              authStatus === 'authenticated' || allVideos.length > 0
+              viewMode === 'facebook' && facebookVideos.length > 0
                 ? 'authenticated'
                 : authStatus
             }

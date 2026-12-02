@@ -1,8 +1,8 @@
 import React from 'react';
 import { createAdminClient, createClient } from '@/lib/supabase/server';
-import { isAdminEmail, isEmailAllowed } from '@/lib/auth/whitelist';
+import { isAdminEmail } from '@/lib/auth/whitelist';
 import {
-  loadSharedCatalogForViewer,
+  loadPublicFacebookCatalogForGuest,
   loadWorkspaceDataForUser,
 } from '@/lib/workspace/loader';
 import {
@@ -47,7 +47,6 @@ export default async function HomePage() {
 
       if (user?.email) {
         isAdmin = isAdminEmail(user.email);
-        const allowed = isAdmin || (await isEmailAllowed(user.email, supabase));
         authStatus = 'authenticated';
 
         let profile: {
@@ -87,15 +86,10 @@ export default async function HomePage() {
 
         if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
           try {
-            // Admin tải kho của chính mình; Bạn bè (kể cả Google account mới) xem trọn vẹn Shared Catalog của Admin + tiến độ cá nhân
-            const workspaceData =
-              isAdmin && allowed
-                ? await loadWorkspaceDataForUser(user.id, {
-                    initialLimit: 90,
-                  })
-                : await loadSharedCatalogForViewer(user.id, {
-                    initialLimit: 90,
-                  });
+            // Mỗi user đăng nhập tải 100% kênh/video YouTube & tiến độ RIÊNG của chính họ + Kho Phim FB công khai
+            const workspaceData = await loadWorkspaceDataForUser(user.id, {
+              initialLimit: 90,
+            });
             initialChannels = workspaceData.channels;
             initialCategories = workspaceData.categories;
             initialVideos = workspaceData.videos;
@@ -124,18 +118,16 @@ export default async function HomePage() {
           }
         }
       } else if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
-        // Chế độ Khách (Guest): cho phép xem trọn vẹn Shared Catalog (YouTube + Kho Phim FB), lưu tiến độ bằng localStorage
+        // Chế độ Khách (Guest): chỉ tải Kho Phim FB công khai (tab YouTube hiển thị trống kèm lời mời đăng nhập Google)
         try {
-          const sharedData = await loadSharedCatalogForViewer(null, {
-            initialLimit: 90,
-          });
-          initialChannels = sharedData.channels;
-          initialCategories = sharedData.categories;
-          initialVideos = sharedData.videos;
-          initialTotalVideosCount = sharedData.totalVideosCount;
-          initialHasMoreVideos = sharedData.hasMoreVideos;
+          const guestFbData = await loadPublicFacebookCatalogForGuest();
+          initialChannels = guestFbData.channels;
+          initialCategories = guestFbData.categories;
+          initialVideos = guestFbData.videos;
+          initialTotalVideosCount = guestFbData.totalVideosCount;
+          initialHasMoreVideos = guestFbData.hasMoreVideos;
         } catch (guestErr) {
-          console.error('[HomePage] Lỗi tải Shared Catalog cho Khách:', guestErr);
+          console.error('[HomePage] Lỗi tải Kho Phim FB cho Khách:', guestErr);
         }
       }
     } catch {

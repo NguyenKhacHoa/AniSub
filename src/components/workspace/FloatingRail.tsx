@@ -313,7 +313,7 @@ export function FloatingRail({
               )}
             </button>
 
-            {isAdmin && (
+            {authStatus === 'authenticated' && (
               <button
                 type="button"
                 onClick={onOpenVault}
@@ -685,7 +685,7 @@ export function FloatingRail({
           )}
         </button>
 
-        {isAdmin && (
+        {authStatus === 'authenticated' && (
           <button
             type="button"
             onClick={onOpenVault}
