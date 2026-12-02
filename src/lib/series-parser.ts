@@ -288,8 +288,12 @@ export function cleanSeriesTitleFromMetadata(rawTitle: string): string {
     )
     .replace(/\b(?:end)\b\s*$/gi, ' ');
 
-  // Loại bỏ các nhãn mùa/phần/tập và hậu tố chất lượng
+  // Loại bỏ các nhãn mùa/phần/tập (kể cả khi đứng cuối sau dấu "-", "," hoặc "|") và hậu tố chất lượng
   cleaned = cleaned
+    .replace(
+      /\s*[-–—,:•|]?\s*(?:mùa|mua|season|ss|phần|phan|tập|tap|ep|episode|chương|chuong)\s*\.?\s*\d{1,4}(?:\s*[-–~&+]\s*\d{1,4})?\s*$/gi,
+      ' ',
+    )
     .replace(
       /\b(?:mùa|mua|season|ss|phần|phan|tập|tap|ep|episode|chương|chuong)\s*\.?\s*\d{1,4}(?:\s*[-–~&+]\s*\d{1,4})?\b/gi,
       ' ',
@@ -607,9 +611,9 @@ export function extractSeriesTitle(
     '',
   );
 
-  // 4b. Gỡ nhãn mùa / phần ở cuối tên phim (vd: "Mùa 3", "Phần 2", "SS2") để gom chung các mùa về 1 bộ
+  // 4b. Gỡ nhãn mùa / phần ở cuối tên phim (vd: "- Mùa 1", ", Mùa 4", "- Mùa 1 - 4", "Phần 2", "SS2") để gom chung các mùa về 1 bộ
   candidate = candidate.replace(
-    /\s*[-–—:•]?\s*\b(?:mùa|mua|phần|phan|season|ss)\s*\.?\s*\d{1,2}\s*$/i,
+    /\s*[-–—,:•|]?\s*(?:mùa|mua|phần|phan|season|ss)\s*\.?\s*\d{1,3}(?:\s*[-–~&+]\s*\d{1,3})?.*$/i,
     '',
   );
 

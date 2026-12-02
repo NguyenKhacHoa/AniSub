@@ -8,7 +8,10 @@ import {
 } from '@/lib/series-parser';
 import { parseFacebookItemByRegex } from '@/lib/facebook/metadata';
 import { resolveVideoGenreForUser } from '@/lib/workspace/loader';
-import { normalizeFacebookVideoUrl } from '@/app/api/videos/import-facebook/route';
+import {
+  normalizeFacebookVideoUrl,
+  sanitizeFacebookAuthorName,
+} from '@/app/api/videos/import-facebook/route';
 import {
   buildFacebookBookmarkletCode,
   parseBulkFacebookInput,
@@ -71,6 +74,42 @@ describe('AniSub Facebook Cinema — Automated Test Suite', () => {
       const longerVariant = `${baseTitle} Phần Kết Cực Mãn Nhãn`;
       expect(matchExistingSeriesTitle(longerVariant, [baseTitle])).toBe(
         baseTitle,
+      );
+    });
+
+    it('cắt bỏ hậu tố "- Mùa 1", "- Mùa 4", ", Mùa 2" ở cuối tên phim để gom về chung 1 bộ duy nhất', () => {
+      const m1 = parseFacebookItemByRegex({
+        userPrefix: '',
+        ogTitle: 'Thái Huyền Thai Châu Truyện - Mùa 1',
+        ogDescription: null,
+      });
+      const m4 = parseFacebookItemByRegex({
+        userPrefix: '',
+        ogTitle: 'Thái Huyền Thai Châu Truyện - Mùa 4',
+        ogDescription: null,
+      });
+      const m2Comma = parseFacebookItemByRegex({
+        userPrefix: '',
+        ogTitle: 'Thái Huyền Thai Châu Truyện, Mùa 2',
+        ogDescription: null,
+      });
+
+      expect(m1.seriesTitle).toBe('Thái Huyền Thai Châu Truyện');
+      expect(m1.episodeLabel).toBe('Mùa 1');
+      expect(m4.seriesTitle).toBe('Thái Huyền Thai Châu Truyện');
+      expect(m4.episodeLabel).toBe('Mùa 4');
+      expect(m2Comma.seriesTitle).toBe('Thái Huyền Thai Châu Truyện');
+      expect(m2Comma.episodeLabel).toBe('Mùa 2');
+    });
+
+    it('lọc bỏ các tên kênh UI rác của Facebook ("Đoạn chat", "Facebook", "Watch", "Reels")', () => {
+      expect(sanitizeFacebookAuthorName('Đoạn chat')).toBeNull();
+      expect(sanitizeFacebookAuthorName('Thông báo')).toBeNull();
+      expect(sanitizeFacebookAuthorName('Facebook')).toBeNull();
+      expect(sanitizeFacebookAuthorName('Watch')).toBeNull();
+      expect(sanitizeFacebookAuthorName('Reels')).toBeNull();
+      expect(sanitizeFacebookAuthorName('Rạp Phim Hoạt Hình 2D')).toBe(
+        'Rạp Phim Hoạt Hình 2D',
       );
     });
 
@@ -385,6 +424,9 @@ describe('AniSub Facebook Cinema — Automated Test Suite', () => {
       const decoded = decodeURIComponent(code.slice('javascript:'.length));
       expect(decoded).toContain('/?fb_clipboard=1');
       expect(decoded).toContain('ANISUB_FB_IMPORT:');
+      expect(decoded).toContain('[role="dialog"]');
+      expect(decoded).toContain('[role="main"]');
+      expect(decoded).toContain('đoạn chat');
       expect(decoded).not.toContain('fetch(');
     });
   });

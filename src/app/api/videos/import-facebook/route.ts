@@ -68,6 +68,22 @@ interface ImportFacebookItemInput {
   durationText?: string;
 }
 
+const JUNK_FB_AUTHOR_RE =
+  /^(?:đoạn\s*chat|doan\s*chat|chats?|messenger|thông\s*báo|thong\s*bao|notifications?|trang\s*chủ|trang\s*chu|home|facebook|watch|reels?|videos?|bình\s*luận|binh\s*luan|comments?|menu|tìm\s*kiếm|tim\s*kiem|search)$/i;
+
+/**
+ * Lọc bỏ các nhãn giao diện rác của Facebook ("Đoạn chat", "Thông báo", "Trang chủ", "Facebook", "Watch", "Reels"...)
+ * để không bao giờ lưu làm tên kênh hiển thị.
+ */
+export function sanitizeFacebookAuthorName(
+  raw: string | null | undefined,
+): string | null {
+  const cleaned = (raw ?? '').replace(/\s+/g, ' ').trim();
+  if (!cleaned || cleaned.length < 2) return null;
+  if (JUNK_FB_AUTHOR_RE.test(cleaned)) return null;
+  return cleaned.slice(0, 80);
+}
+
 /**
  * Parse thời lượng thật từ Bookmarklet (số giây hoặc chuỗi "02:45:10" / "45:10").
  * Nếu không có thời lượng thật -> trả về 0 (tuyệt đối không gán giả 900s / 15:00).
@@ -333,7 +349,10 @@ export async function POST(request: Request) {
         }
 
         const thumbnailUrl = entry.bookmarkletThumb || og.ogImage || null;
-        const authorName = entry.bookmarkletAuthor || og.authorName || null;
+        const authorName =
+          sanitizeFacebookAuthorName(entry.bookmarkletAuthor) ||
+          sanitizeFacebookAuthorName(og.authorName) ||
+          null;
         const ogTitle = og.ogTitle ?? null;
         const ogDescription = og.ogDescription ?? null;
 
