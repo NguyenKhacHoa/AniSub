@@ -3,7 +3,15 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { isAdminEmail, isEmailAllowed } from '@/lib/auth/whitelist';
 import type { Database } from '@/types/database';
 
-const PUBLIC_PATHS = ['/login', '/auth/callback'];
+const PUBLIC_PATHS = ['/login', '/auth/callback', '/watch'];
+
+function isSharedReadOnlyPath(pathname: string, method: string): boolean {
+  if (pathname === '/') return true;
+  if (pathname === '/api/workspace' && method.toUpperCase() === 'GET') {
+    return true;
+  }
+  return false;
+}
 
 function isBypassPath(pathname: string): boolean {
   return (
@@ -138,7 +146,12 @@ export async function proxy(request: NextRequest) {
     return response;
   }
 
-  // Các route bảo vệ khác (như /, /api/whitelist)
+  // Các route xem kho phim công khai (Trang chủ / và GET /api/workspace): cho phép cả Khách & Bạn bè xem Shared Catalog
+  if (isSharedReadOnlyPath(pathname, request.method)) {
+    return response;
+  }
+
+  // Các route bảo vệ khác (như /api/whitelist, /api/videos/import-facebook...)
   if (!isPublicOrBypassPath(pathname)) {
     if (!user) {
       if (pathname.startsWith('/api/')) {

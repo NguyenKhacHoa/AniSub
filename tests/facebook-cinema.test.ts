@@ -28,6 +28,8 @@ const mockFrom = vi.fn();
 vi.mock('@/lib/auth/whitelist', () => ({
   verifyWhitelistedUser: (...args: unknown[]) =>
     mockVerifyWhitelistedUser(...args),
+  verifyAdminUser: (...args: unknown[]) =>
+    mockVerifyWhitelistedUser(...args),
 }));
 
 vi.mock('@/lib/supabase/server', () => ({
@@ -482,6 +484,36 @@ describe('AniSub Facebook Cinema — Automated Test Suite', () => {
 
       const res = await DELETE(req);
       expect(res.status).toBe(404);
+    });
+
+    it('chặn 403 Forbidden khi người dùng không phải Admin gọi PATCH/DELETE /api/videos/facebook-organize', async () => {
+      mockVerifyWhitelistedUser.mockResolvedValue({
+        allowed: false,
+        isAdmin: false,
+        userId: null,
+      });
+
+      const { PATCH, DELETE } = await import(
+        '@/app/api/videos/facebook-organize/route'
+      );
+
+      const patchRes = await PATCH(
+        new Request('http://localhost/api/videos/facebook-organize', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ videoIds: ['fb_1'], category: 'Phim AI' }),
+        }),
+      );
+      expect(patchRes.status).toBe(403);
+
+      const delRes = await DELETE(
+        new Request('http://localhost/api/videos/facebook-organize', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ videoIds: ['fb_1'] }),
+        }),
+      );
+      expect(delRes.status).toBe(403);
     });
   });
 

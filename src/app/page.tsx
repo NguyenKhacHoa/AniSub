@@ -1,7 +1,10 @@
 import React from 'react';
 import { createAdminClient, createClient } from '@/lib/supabase/server';
 import { isAdminEmail, isEmailAllowed } from '@/lib/auth/whitelist';
-import { loadWorkspaceDataForUser } from '@/lib/workspace/loader';
+import {
+  loadSharedCatalogForViewer,
+  loadWorkspaceDataForUser,
+} from '@/lib/workspace/loader';
 import {
   UnifiedCinemaWorkspace,
   type InitialWorkspaceUser,
@@ -45,79 +48,94 @@ export default async function HomePage() {
       if (user?.email) {
         isAdmin = isAdminEmail(user.email);
         const allowed = isAdmin || (await isEmailAllowed(user.email, supabase));
-        if (allowed) {
-          authStatus = 'authenticated';
+        authStatus = 'authenticated';
 
-          let profile: {
-            full_name: string | null;
-            avatar_url: string | null;
-            last_synced_at: string | null;
-          } | null = null;
+        let profile: {
+          full_name: string | null;
+          avatar_url: string | null;
+          last_synced_at: string | null;
+        } | null = null;
+        try {
+          const { data } = await supabase
+            .from('profiles')
+            .select('full_name, avatar_url, last_synced_at')
+            .eq('id', user.id)
+            .maybeSingle();
+          profile = data;
+        } catch {
+          profile = null;
+        }
+
+        const meta = user.user_metadata as
+          | {
+              full_name?: string;
+              name?: string;
+              avatar_url?: string;
+              picture?: string;
+            }
+          | undefined;
+
+        initialUser = {
+          id: user.id,
+          email: user.email,
+          fullName:
+            profile?.full_name ?? meta?.full_name ?? meta?.name ?? null,
+          avatarUrl:
+            profile?.avatar_url ?? meta?.avatar_url ?? meta?.picture ?? null,
+          lastSyncedAt: profile?.last_synced_at ?? null,
+        };
+
+        if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
           try {
-            const { data } = await supabase
-              .from('profiles')
-              .select('full_name, avatar_url, last_synced_at')
-              .eq('id', user.id)
-              .maybeSingle();
-            profile = data;
-          } catch {
-            profile = null;
+            // Admin tải kho của chính mình; Bạn bè (kể cả Google account mới) xem trọn vẹn Shared Catalog của Admin + tiến độ cá nhân
+            const workspaceData =
+              isAdmin && allowed
+                ? await loadWorkspaceDataForUser(user.id, {
+                    initialLimit: 90,
+                  })
+                : await loadSharedCatalogForViewer(user.id, {
+                    initialLimit: 90,
+                  });
+            initialChannels = workspaceData.channels;
+            initialCategories = workspaceData.categories;
+            initialVideos = workspaceData.videos;
+            initialSeriesStatuses = workspaceData.seriesStatuses;
+            initialWatchLaterIds = workspaceData.watchLaterIds;
+            initialTotalVideosCount = workspaceData.totalVideosCount;
+            initialHasMoreVideos = workspaceData.hasMoreVideos;
+            if (workspaceData.lastSyncedAt) {
+              initialUser.lastSyncedAt = workspaceData.lastSyncedAt;
+            }
+          } catch (loadErr) {
+            console.error('[HomePage] Lỗi tải workspaceData:', loadErr);
           }
 
-          const meta = user.user_metadata as
-            | {
-                full_name?: string;
-                name?: string;
-                avatar_url?: string;
-                picture?: string;
-              }
-            | undefined;
-
-          initialUser = {
-            id: user.id,
-            email: user.email,
-            fullName:
-              profile?.full_name ?? meta?.full_name ?? meta?.name ?? null,
-            avatarUrl:
-              profile?.avatar_url ?? meta?.avatar_url ?? meta?.picture ?? null,
-            lastSyncedAt: profile?.last_synced_at ?? null,
-          };
-
-          if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
+          if (isAdmin) {
             try {
-              // Giai đoạn 1 (Two-Stage Fast Hydration): chỉ lấy 90 video mới nhất để First Paint < 200ms
-              const workspaceData = await loadWorkspaceDataForUser(user.id, {
-                initialLimit: 90,
-              });
-              initialChannels = workspaceData.channels;
-              initialCategories = workspaceData.categories;
-              initialVideos = workspaceData.videos;
-              initialSeriesStatuses = workspaceData.seriesStatuses;
-              initialWatchLaterIds = workspaceData.watchLaterIds;
-              initialTotalVideosCount = workspaceData.totalVideosCount;
-              initialHasMoreVideos = workspaceData.hasMoreVideos;
-              if (workspaceData.lastSyncedAt) {
-                initialUser.lastSyncedAt = workspaceData.lastSyncedAt;
-              }
-            } catch (loadErr) {
-              console.error('[HomePage] Lỗi tải workspaceData:', loadErr);
-            }
-
-            if (isAdmin) {
-              try {
-                const admin = createAdminClient();
-                const { count } = await admin
-                  .from('access_requests')
-                  .select('id', { count: 'exact', head: true })
-                  .eq('status', 'pending');
-                pendingRequestsCount = count ?? 0;
-              } catch {
-                pendingRequestsCount = 0;
-              }
+              const admin = createAdminClient();
+              const { count } = await admin
+                .from('access_requests')
+                .select('id', { count: 'exact', head: true })
+                .eq('status', 'pending');
+              pendingRequestsCount = count ?? 0;
+            } catch {
+              pendingRequestsCount = 0;
             }
           }
-        } else {
-          authStatus = 'unauthorized_whitelist';
+        }
+      } else if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
+        // Chế độ Khách (Guest): cho phép xem trọn vẹn Shared Catalog (YouTube + Kho Phim FB), lưu tiến độ bằng localStorage
+        try {
+          const sharedData = await loadSharedCatalogForViewer(null, {
+            initialLimit: 90,
+          });
+          initialChannels = sharedData.channels;
+          initialCategories = sharedData.categories;
+          initialVideos = sharedData.videos;
+          initialTotalVideosCount = sharedData.totalVideosCount;
+          initialHasMoreVideos = sharedData.hasMoreVideos;
+        } catch (guestErr) {
+          console.error('[HomePage] Lỗi tải Shared Catalog cho Khách:', guestErr);
         }
       }
     } catch {

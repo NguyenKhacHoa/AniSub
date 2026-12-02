@@ -36,17 +36,14 @@
 | **Phân biệt Phim AI & HH2D** | Không phân loại | **Gemini Vision** soi ảnh bìa phân tách rõ `Phim AI` và `HH2D`, đổi 1 chạm lan truyền cả bộ |
 | **Trải nghiệm cày phim** | Đề xuất lan man, quên tốc độ khi đổi tập | **Khóa tốc độ phát**, **Tua bỏ Intro (`S`)**, **Mini-Player nổi**, **Tóm tắt AI không spoil**, tự động chuyển tập |
 
-## 2. Đăng nhập Google & Xin cấp quyền truy cập (Whitelist)
+## 2. Chế độ Chia sẻ Rạp Chiếu Chung (Admin vs. Bạn bè / Khách) & Đăng nhập Google
 
-AniSub là rạp chiếu phim riêng tư dành cho chủ sở hữu và nhóm bạn bè được phê duyệt:
+AniSub hỗ trợ chia sẻ link trực tiếp cho bạn bè cùng xem trọn vẹn kho phim YouTube & **Kho Phim FB** do Admin tuyển chọn:
 
-1. Truy cập địa chỉ web AniSub và bấm **"Đăng nhập bằng Google"**.
-2. Cấp quyền đọc danh sách kênh đã đăng ký YouTube (`youtube.readonly`) và đăng ký kênh mới (`youtube.force-ssl`) để AniSub đồng bộ kênh giúp bạn.
-3. **Nếu email của bạn đã có trong Whitelist:** Hệ thống đưa bạn vào thẳng Rạp Chiếu (`/`).
-4. **Nếu email chưa được duyệt (`/login?status=unauthorized`):**
-   - Nhập lời nhắn ngắn (tùy chọn, ví dụ *"Mình là Nam đây, duyệt giúp nhé!"*) và bấm **"Gửi đơn xin cấp quyền"**.
-   - Sau khi Admin phê duyệt, bấm **"Kiểm tra lại trạng thái"** (hoặc tải lại trang) để vào xem phim ngay.
-5. *Lưu ý phiên Google:* Token YouTube của Google có thời hạn nhất định. Nếu bấm đồng bộ kênh hoặc đăng ký kênh mới thấy thông báo hết hạn phiên, chỉ cần bấm nút **"Đăng nhập lại"** trên thông báo để làm mới trong 2 giây.
+1. **Chia sẻ nhanh 1 chạm:** Bấm nút **`🔗 Chia sẻ web`** ở góc dưới thanh điều hướng bên trái (cạnh nút Đổi Theme) để copy link web kèm lời mời gửi ngay cho bạn bè.
+2. **Phân quyền rõ ràng (`ADMIN_EMAIL`):**
+   - **Admin (Chủ sở hữu):** Có đầy đủ quyền quản trị kho phim (`+ Nhập Link FB`, `Quản lý Bộ & Tập`, `Kho Kênh`, `Đồng bộ`, `Quản trị Admin`).
+   - **Bạn bè (Viewer đăng nhập Google) & Khách (Guest chưa đăng nhập):** Được xem toàn bộ **Shared Catalog** (cả YouTube lẫn Kho Phim FB), tìm kiếm, lọc thể loại, dùng Hàng đợi phát, Theo dõi bộ, Xem sau và lưu tiến độ xem cá nhân (tách riêng theo `user_id` nếu đăng nhập Google, hoặc lưu mượt trong `localStorage` ở chế độ Khách). Toàn bộ nút chỉnh sửa/nhập/xóa kho phim bị ẩn trên giao diện và chặn **403 Forbidden** ở tầng Backend API.
 
 ## 3. Thiết lập Kho Kênh, Quản Lý Thể Loại Tùy Chỉnh (Multi-User) & Phân Loại Gemini AI
 

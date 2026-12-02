@@ -21,7 +21,9 @@ import {
   LogOut,
   Users,
   LogIn,
+  Share2,
 } from 'lucide-react';
+import { toast } from 'sonner';
 import {
   ANISUB_THEMES,
   useTheme,
@@ -311,37 +313,39 @@ export function FloatingRail({
               )}
             </button>
 
-            <button
-              type="button"
-              onClick={onOpenVault}
-              aria-expanded={isVaultOpen}
-              title="Kho Kênh Đăng Ký"
-              className={`relative flex h-10 items-center rounded-xl transition-colors cursor-pointer ${
-                expanded ? 'w-full gap-3 px-3' : 'w-full justify-center'
-              } ${
-                isVaultOpen
-                  ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] font-medium'
-                  : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              <FolderKanban className="size-5 shrink-0" />
-              {expanded ? (
-                <>
-                  <span className="flex-1 truncate text-left text-sm">
-                    Kho Kênh
-                  </span>
-                  <span className="rounded-md bg-[var(--bg-canvas)] px-1.5 py-0.5 text-xs tabular-nums text-[var(--text-secondary)]">
-                    {selectedChannelCount}
-                  </span>
-                </>
-              ) : (
-                selectedChannelCount > 0 && (
-                  <span className="absolute right-1.5 top-1.5 flex size-4 items-center justify-center rounded-full bg-[var(--accent-primary)] text-[10px] font-semibold tabular-nums text-[var(--accent-foreground)]">
-                    {selectedChannelCount}
-                  </span>
-                )
-              )}
-            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={onOpenVault}
+                aria-expanded={isVaultOpen}
+                title="Kho Kênh Đăng Ký"
+                className={`relative flex h-10 items-center rounded-xl transition-colors cursor-pointer ${
+                  expanded ? 'w-full gap-3 px-3' : 'w-full justify-center'
+                } ${
+                  isVaultOpen
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] font-medium'
+                    : 'text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <FolderKanban className="size-5 shrink-0" />
+                {expanded ? (
+                  <>
+                    <span className="flex-1 truncate text-left text-sm">
+                      Kho Kênh
+                    </span>
+                    <span className="rounded-md bg-[var(--bg-canvas)] px-1.5 py-0.5 text-xs tabular-nums text-[var(--text-secondary)]">
+                      {selectedChannelCount}
+                    </span>
+                  </>
+                ) : (
+                  selectedChannelCount > 0 && (
+                    <span className="absolute right-1.5 top-1.5 flex size-4 items-center justify-center rounded-full bg-[var(--accent-primary)] text-[10px] font-semibold tabular-nums text-[var(--accent-foreground)]">
+                      {selectedChannelCount}
+                    </span>
+                  )
+                )}
+              </button>
+            )}
 
             {isAdmin && (
               <Link
@@ -375,10 +379,43 @@ export function FloatingRail({
           </nav>
         </div>
 
-        {/* Phần dưới: Đổi Theme + Tài khoản Google */}
+        {/* Phần dưới: Chia sẻ web + Đổi Theme + Tài khoản Google */}
         <div
           className={`flex flex-col gap-1.5 ${expanded ? 'w-full' : 'items-center'}`}
         >
+          {/* Chia sẻ web cho bạn bè */}
+          <button
+            type="button"
+            onClick={() => {
+              const shareUrl =
+                typeof window !== 'undefined' ? window.location.origin : '';
+              const inviteText = `🎬 Mời bạn vào xem kho Phim AI, Hoạt hình 2D & Kho Phim FB không quảng cáo trên AniSub: ${shareUrl}`;
+              if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard
+                  .writeText(inviteText)
+                  .then(() => {
+                    toast.success(
+                      'Đã sao chép link chia sẻ kèm lời mời — gửi ngay cho bạn bè!',
+                    );
+                  })
+                  .catch(() => {
+                    window.prompt('Sao chép link chia sẻ AniSub:', inviteText);
+                  });
+              } else {
+                window.prompt('Sao chép link chia sẻ AniSub:', inviteText);
+              }
+            }}
+            title="Chia sẻ link web AniSub cho bạn bè"
+            className={`flex h-10 items-center rounded-xl text-[var(--text-secondary)] transition-colors hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] cursor-pointer ${
+              expanded ? 'w-full gap-3 px-3' : 'w-full justify-center'
+            }`}
+          >
+            <Share2 className="size-5 shrink-0 text-[var(--accent-primary)]" />
+            {expanded && (
+              <span className="truncate text-sm">Chia sẻ web</span>
+            )}
+          </button>
+
           {/* Đổi Theme */}
           <div className="relative w-full" ref={themeMenuRef}>
             <button
@@ -648,18 +685,20 @@ export function FloatingRail({
           )}
         </button>
 
-        <button
-          type="button"
-          onClick={onOpenVault}
-          className={`relative flex flex-col items-center justify-center gap-1 text-xs cursor-pointer ${
-            isVaultOpen
-              ? 'text-[var(--accent-primary)] font-medium'
-              : 'text-[var(--text-secondary)]'
-          }`}
-        >
-          <FolderKanban className="size-5" />
-          <span>Kho Kênh</span>
-        </button>
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={onOpenVault}
+            className={`relative flex flex-col items-center justify-center gap-1 text-xs cursor-pointer ${
+              isVaultOpen
+                ? 'text-[var(--accent-primary)] font-medium'
+                : 'text-[var(--text-secondary)]'
+            }`}
+          >
+            <FolderKanban className="size-5" />
+            <span>Kho Kênh</span>
+          </button>
+        )}
 
         <button
           type="button"

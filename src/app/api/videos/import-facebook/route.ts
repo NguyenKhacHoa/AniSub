@@ -254,8 +254,9 @@ export async function POST(request: Request) {
     );
   }
 
-  // 1. Xác thực người dùng (Session Cookie hoặc Bookmarklet Token / CRON_SECRET)
+  // 1. Xác thực quyền Admin (Chỉ chủ sở hữu / ADMIN_EMAIL mới được nhập phim Facebook vào kho dùng chung)
   let resolvedUserId: string | null = null;
+  let isAuthorizedAdmin = false;
   const authHeader = request.headers.get('authorization') ?? '';
   const bearerToken = authHeader.toLowerCase().startsWith('bearer ')
     ? authHeader.slice(7).trim()
@@ -265,23 +266,40 @@ export async function POST(request: Request) {
     const cronSecret = process.env.CRON_SECRET?.trim();
     if (cronSecret && bearerToken === cronSecret && body.userId?.trim()) {
       resolvedUserId = body.userId.trim();
+      isAuthorizedAdmin = true;
     } else {
-      resolvedUserId = verifyBookmarkletToken(bearerToken);
+      const tokenUserId = verifyBookmarkletToken(bearerToken);
+      if (tokenUserId) {
+        resolvedUserId = tokenUserId;
+        isAuthorizedAdmin = true;
+      }
     }
   }
 
   if (!resolvedUserId) {
     const sessionAuth = await verifyWhitelistedUser();
     if (sessionAuth.allowed && sessionAuth.userId) {
+      if (!sessionAuth.isAdmin) {
+        return withCors(
+          NextResponse.json(
+            {
+              error:
+                'Chỉ Quản trị viên (Admin) mới có quyền thêm phim vào kho chung.',
+            },
+            { status: 403 },
+          ),
+        );
+      }
       resolvedUserId = sessionAuth.userId;
+      isAuthorizedAdmin = true;
     }
   }
 
-  if (!resolvedUserId) {
+  if (!resolvedUserId || !isAuthorizedAdmin) {
     return withCors(
       NextResponse.json(
-        { error: 'Chưa xác thực hoặc token Bookmarklet không hợp lệ.' },
-        { status: 401 },
+        { error: 'Chỉ Quản trị viên (Admin) mới có quyền thực hiện thao tác này.' },
+        { status: 403 },
       ),
     );
   }

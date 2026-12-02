@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/server';
-import { verifyWhitelistedUser } from '@/lib/auth/whitelist';
+import { verifyAdminUser } from '@/lib/auth/whitelist';
 import {
   cleanSeriesTitleFromMetadata,
   matchExistingSeriesTitle,
@@ -163,7 +163,7 @@ export function regroupAndDedupeFacebookRows(rows: RawFacebookOrganizeRow[]): {
  * tự động dọn sạch các bản ghi trùng URL và kế thừa ảnh bìa giữa các tập cùng bộ.
  */
 export async function POST() {
-  const auth = await verifyWhitelistedUser();
+  const auth = await verifyAdminUser();
   if (!auth.allowed || !auth.userId) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
@@ -331,7 +331,7 @@ export interface FacebookSeriesBatchUpdate {
  * - Hỗ trợ `updates` chi tiết từng tập (chạy song song theo lô 10 tập/lần).
  */
 export async function PATCH(request: Request) {
-  const auth = await verifyWhitelistedUser();
+  const auth = await verifyAdminUser();
   if (!auth.allowed || !auth.userId) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }
@@ -716,7 +716,7 @@ export async function PATCH(request: Request) {
  * (`source_platform = 'facebook'` và `imported_by_user_id = auth.userId`) và xác minh số dòng đã xóa bằng `.select('video_id')`.
  */
 export async function DELETE(request: Request) {
-  const auth = await verifyWhitelistedUser();
+  const auth = await verifyAdminUser();
   if (!auth.allowed || !auth.userId) {
     return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
   }

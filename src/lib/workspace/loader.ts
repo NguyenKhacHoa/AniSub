@@ -1,4 +1,5 @@
 import { createAdminClient } from '@/lib/supabase/server';
+import { getAdminEmail } from '@/lib/auth/whitelist';
 import {
   UNASSIGNED_CATEGORY_LABEL,
   computeChannelHotnessBaselines,
@@ -314,18 +315,25 @@ async function fetchAllSelectedVideos(
  */
 export async function loadWorkspaceDataForUser(
   userId: string,
-  options?: { initialLimit?: number },
+  options?: { initialLimit?: number; viewerUserIdOverride?: string | null },
 ): Promise<LoadedWorkspaceData> {
   const admin = createAdminClient();
+  // Nếu đang tải Shared Catalog cho Bạn bè/Khách (`viewerUserIdOverride` được truyền):
+  // - Kho kênh, thể loại, video YouTube & Kho Phim FB lấy từ Admin (`userId`).
+  // - Tiến độ xem (`watch_progress`), Theo dõi bộ (`user_series_status`) & Xem sau (`user_watch_later`) gắn chặt theo `personalUserId` (hoặc rỗng nếu Khách).
+  const personalUserId =
+    options && 'viewerUserIdOverride' in options
+      ? options.viewerUserIdOverride
+      : userId;
 
-  // Khởi chạy SONG SONG 100% các truy vấn độc lập theo user_id trong cùng 1 round-trip duy nhất
-  const fetchUserFacebookVideos = async (): Promise<RawVideoRow[]> => {
-    if (missingVideoColumnsCache.has('imported_by_user_id')) return [];
+  // Tải toàn bộ Kho Phim FB dùng chung của hệ thống (`source_platform = 'facebook'`) cho mọi người xem
+  const fetchSharedFacebookVideos = async (): Promise<RawVideoRow[]> => {
+    if (missingVideoColumnsCache.has('source_platform')) return [];
     for (let attempt = 0; attempt < 6; attempt += 1) {
       const res = await admin
         .from('videos')
         .select(buildAvailableVideoSelect())
-        .eq('imported_by_user_id', userId)
+        .eq('source_platform', 'facebook')
         .order('published_at', { ascending: false })
         .limit(1000);
       if (!res.error) {
@@ -334,7 +342,7 @@ export async function loadWorkspaceDataForUser(
       const missingCol = extractMissingColumn(res.error.message);
       if (missingCol && !missingVideoColumnsCache.has(missingCol)) {
         missingVideoColumnsCache.add(missingCol);
-        if (missingCol === 'imported_by_user_id') return [];
+        if (missingCol === 'source_platform') return [];
         continue;
       }
       return [];
@@ -400,20 +408,26 @@ export async function loadWorkspaceDataForUser(
       .order('created_at', { ascending: true }),
     fetchUserChannels(),
     fetchGlobalTheatricalVideos(admin),
-    fetchUserFacebookVideos(),
-    admin
-      .from('watch_progress')
-      .select('video_id, progress_seconds, is_completed, last_watched_at')
-      .eq('user_id', userId),
-    admin
-      .from('user_series_status')
-      .select('series_key, status')
-      .eq('user_id', userId),
-    admin
-      .from('user_watch_later')
-      .select('video_id')
-      .eq('user_id', userId)
-      .order('created_at', { ascending: false }),
+    fetchSharedFacebookVideos(),
+    personalUserId
+      ? admin
+          .from('watch_progress')
+          .select('video_id, progress_seconds, is_completed, last_watched_at')
+          .eq('user_id', personalUserId)
+      : Promise.resolve({ data: [], error: null }),
+    personalUserId
+      ? admin
+          .from('user_series_status')
+          .select('series_key, status')
+          .eq('user_id', personalUserId)
+      : Promise.resolve({ data: [], error: null }),
+    personalUserId
+      ? admin
+          .from('user_watch_later')
+          .select('video_id')
+          .eq('user_id', personalUserId)
+          .order('created_at', { ascending: false })
+      : Promise.resolve({ data: [], error: null }),
   ]);
 
   const lastSyncedAt = profileRes.data?.last_synced_at ?? null;
@@ -731,4 +745,60 @@ export async function loadWorkspaceDataForUser(
     hasMoreVideos,
     lastSyncedAt,
   };
+}
+
+/**
+ * Tải Kho Phim Dùng Chung (Shared Catalog — YouTube + Phim Chiếu Rạp + Kho Phim FB) do Admin tuyển chọn
+ * cho Bạn bè (Viewer đã đăng nhập) hoặc Khách (Guest chưa đăng nhập):
+ * - Danh mục kênh, thể loại và phim lấy từ tài khoản Admin (`ADMIN_EMAIL`).
+ * - Tiến độ xem (`watch_progress`), Theo dõi bộ (`user_series_status`) và Xem sau (`user_watch_later`)
+ *   vẫn gắn chặt theo `viewerUserId` riêng (hoặc để trống cho Khách tự lưu bằng `localStorage`).
+ */
+export async function loadSharedCatalogForViewer(
+  viewerUserId: string | null,
+  options?: { initialLimit?: number },
+): Promise<LoadedWorkspaceData> {
+  const admin = createAdminClient();
+  const adminEmail = getAdminEmail();
+
+  let ownerUserId: string | null = null;
+  try {
+    const { data: adminProfile } = await admin
+      .from('profiles')
+      .select('id')
+      .ilike('email', adminEmail)
+      .maybeSingle();
+    ownerUserId = adminProfile?.id ?? null;
+
+    // Fallback nếu chưa tìm thấy theo ADMIN_EMAIL: lấy user đầu tiên có user_channels đang bật
+    if (!ownerUserId) {
+      const { data: anyOwner } = await admin
+        .from('user_channels')
+        .select('user_id')
+        .eq('is_selected', true)
+        .limit(1)
+        .maybeSingle();
+      ownerUserId = anyOwner?.user_id ?? null;
+    }
+  } catch {
+    ownerUserId = null;
+  }
+
+  if (!ownerUserId) {
+    return {
+      channels: [],
+      categories: [],
+      videos: [],
+      seriesStatuses: {},
+      watchLaterIds: [],
+      totalVideosCount: 0,
+      hasMoreVideos: false,
+      lastSyncedAt: null,
+    };
+  }
+
+  return loadWorkspaceDataForUser(ownerUserId, {
+    ...options,
+    viewerUserIdOverride: viewerUserId,
+  });
 }

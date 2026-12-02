@@ -2475,6 +2475,29 @@ export function UnifiedCinemaWorkspace({
         return copy;
       });
 
+      // Chế độ Khách (Guest): lưu trạng thái theo dõi/ẩn ngay vào localStorage
+      if (authStatus !== 'authenticated') {
+        try {
+          const nextMap = { ...seriesStatuses };
+          if (nextStatus === null) delete nextMap[series.seriesKey];
+          else nextMap[series.seriesKey] = nextStatus;
+          window.localStorage.setItem(
+            'anisub_guest_series_status',
+            JSON.stringify(nextMap),
+          );
+        } catch {
+          // Ignore storage errors
+        }
+        if (nextStatus === 'following') {
+          toast.success(`⭐ Đã theo dõi & ghim "${series.seriesTitle}" lên đầu`);
+        } else if (nextStatus === 'hidden') {
+          toast.info(`Đã ẩn bộ phim "${series.seriesTitle}"`);
+        } else {
+          toast.info(`Đã khôi phục "${series.seriesTitle}"`);
+        }
+        return;
+      }
+
       try {
         const res = await fetch('/api/series/status', {
           method: 'POST',
@@ -2525,7 +2548,7 @@ export function UnifiedCinemaWorkspace({
         toast.error('Lỗi kết nối khi lưu trạng thái bộ phim.');
       }
     },
-    [],
+    [authStatus, seriesStatuses],
   );
 
   // Smart Delta Sync + Playlists + Backfill thống kê lượt xem/độ hot (background hoặc thủ công)
@@ -2964,9 +2987,43 @@ export function UnifiedCinemaWorkspace({
     };
   }, [authStatus, viewMode, allVideos, runTheatricalDiscover]);
 
-  // Tự động chạy ngầm Smart Delta Sync khi mở app (trì hoãn 1500ms sau mount để giữ 60fps ban đầu)
+  // Khôi phục trạng thái Xem sau & Theo dõi bộ từ localStorage cho Khách (Guest chưa đăng nhập)
+  useEffect(() => {
+    if (authStatus === 'authenticated') return;
+    const rafId = window.requestAnimationFrame(() => {
+      try {
+        const savedWatchLater = window.localStorage.getItem(
+          'anisub_guest_watch_later',
+        );
+        if (savedWatchLater) {
+          const parsed = JSON.parse(savedWatchLater) as string[];
+          if (Array.isArray(parsed) && parsed.length > 0) {
+            setWatchLaterList(parsed);
+          }
+        }
+        const savedStatuses = window.localStorage.getItem(
+          'anisub_guest_series_status',
+        );
+        if (savedStatuses) {
+          const parsed = JSON.parse(savedStatuses) as Record<
+            string,
+            UserSeriesStatus
+          >;
+          if (parsed && typeof parsed === 'object') {
+            setSeriesStatuses(parsed);
+          }
+        }
+      } catch {
+        // Ignore storage errors
+      }
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [authStatus]);
+
+  // Tự động chạy ngầm Smart Delta Sync khi mở app (CHỈ chạy cho Admin)
   useEffect(() => {
     if (
+      !isAdmin ||
       hasTriggeredAutoDeltaRef.current ||
       authStatus !== 'authenticated' ||
       selectedChannelIds.size === 0
@@ -2995,7 +3052,7 @@ export function UnifiedCinemaWorkspace({
       void runDeltaSync(false);
     }, 1500);
     return () => window.clearTimeout(timer);
-  }, [authStatus, selectedChannelIds.size, runDeltaSync]);
+  }, [isAdmin, authStatus, selectedChannelIds.size, runDeltaSync]);
 
   const handleScrollToMainStage = useCallback(() => {
     mainScrollRef.current?.scrollTo({ top: 0, behavior: 'smooth' });
@@ -3009,14 +3066,28 @@ export function UnifiedCinemaWorkspace({
     async (videoId: string) => {
       const prevList = watchLaterList;
       const alreadySaved = prevList.includes(videoId);
+      const nextList = alreadySaved
+        ? prevList.filter((id) => id !== videoId)
+        : [videoId, ...prevList];
 
-      setWatchLaterList((prev) =>
-        alreadySaved
-          ? prev.filter((id) => id !== videoId)
-          : [videoId, ...prev],
-      );
+      setWatchLaterList(nextList);
 
-      if (authStatus !== 'authenticated') return;
+      if (authStatus !== 'authenticated') {
+        try {
+          window.localStorage.setItem(
+            'anisub_guest_watch_later',
+            JSON.stringify(nextList),
+          );
+        } catch {
+          // Ignore storage errors
+        }
+        toast.success(
+          alreadySaved
+            ? 'Đã bỏ khỏi danh sách Xem sau.'
+            : 'Đã lưu vào danh sách Xem sau!',
+        );
+        return;
+      }
 
       try {
         const res = await fetch('/api/videos/watch-later', {
@@ -3125,10 +3196,14 @@ export function UnifiedCinemaWorkspace({
               onSelectVideo={handleSelectVideo}
               onSaveProgress={handleSaveWatchProgress}
               onSummaryGenerated={handleSummaryGenerated}
-              onOpenFacebookImport={(seriesTitle) => {
-                setFbImportDefaultSeries(seriesTitle ?? '');
-                setIsFbImportOpen(true);
-              }}
+              onOpenFacebookImport={
+                isAdmin
+                  ? (seriesTitle) => {
+                      setFbImportDefaultSeries(seriesTitle ?? '');
+                      setIsFbImportOpen(true);
+                    }
+                  : undefined
+              }
               onClose={() => {
                 setIsPlayerMinimized(false);
                 setActiveVideoId(null);
@@ -3151,12 +3226,18 @@ export function UnifiedCinemaWorkspace({
               availableCategories={activeChannelCategories}
               selectedChannelCount={selectedChannelIds.size}
               queueCount={watchQueue.length}
-              onOpenVault={() => setIsVaultOpen(true)}
-              onOpenFacebookImport={() => {
-                setFbImportDefaultSeries('');
-                setIsFbImportOpen(true);
-              }}
-              onOpenFacebookOrganizer={() => setIsFbOrganizerOpen(true)}
+              onOpenVault={isAdmin ? () => setIsVaultOpen(true) : undefined}
+              onOpenFacebookImport={
+                isAdmin
+                  ? () => {
+                      setFbImportDefaultSeries('');
+                      setIsFbImportOpen(true);
+                    }
+                  : undefined
+              }
+              onOpenFacebookOrganizer={
+                isAdmin ? () => setIsFbOrganizerOpen(true) : undefined
+              }
               onOpenQueue={() => {
                 if (watchQueue.length > 0) {
                   handlePlayFromQueue(watchQueue[0]);
@@ -3189,12 +3270,14 @@ export function UnifiedCinemaWorkspace({
                   : isDeltaSyncing
               }
               onTriggerDeltaSync={
-                viewMode === 'theatrical'
-                  ? () => void runTheatricalDiscover(true, true, false)
-                  : authStatus === 'authenticated' &&
-                      selectedChannelIds.size > 0
-                    ? () => void runDeltaSync(true)
-                    : undefined
+                isAdmin
+                  ? viewMode === 'theatrical'
+                    ? () => void runTheatricalDiscover(true, true, false)
+                    : authStatus === 'authenticated' &&
+                        selectedChannelIds.size > 0
+                      ? () => void runDeltaSync(true)
+                      : undefined
+                  : undefined
               }
             />
           )}
@@ -3202,7 +3285,7 @@ export function UnifiedCinemaWorkspace({
 
         {/* Lịch công chiếu sắp ra mắt (`Upcoming Premieres`) — chỉ hiển thị khi có ít nhất 1 video is_upcoming */}
         {(!activeVideo || isPlayerMinimized) &&
-          authStatus === 'authenticated' &&
+          (authStatus === 'authenticated' || allVideos.length > 0) &&
           viewMode === 'cinema' &&
           upcomingPremiereVideos.length > 0 && (
             <UpcomingPremieresShelf
@@ -3213,7 +3296,7 @@ export function UnifiedCinemaWorkspace({
 
         {/* Thanh "Xem Tiếp" (Continue Watching Shelf) ngay dưới Command Hub ở tab Tất cả & Tập mới */}
         {(!activeVideo || isPlayerMinimized) &&
-          authStatus === 'authenticated' &&
+          (authStatus === 'authenticated' || allVideos.length > 0) &&
           viewMode === 'cinema' &&
           (videoType === 'all' || videoType === 'episode') &&
           continueWatchingVideos.length > 0 && (
@@ -3224,7 +3307,7 @@ export function UnifiedCinemaWorkspace({
             />
           )}
 
-        {authStatus === 'authenticated' &&
+        {(authStatus === 'authenticated' || allVideos.length > 0) &&
         viewMode === 'facebook' &&
         facebookVideos.length === 0 ? (
           <section
@@ -3232,24 +3315,27 @@ export function UnifiedCinemaWorkspace({
             className="flex flex-1 flex-col items-center justify-center rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-6 py-16 text-center"
           >
             <h2 className="text-lg font-semibold text-[var(--text-primary)]">
-              Kho Phim FB của bạn chưa có tập nào
+              Kho Phim FB hiện chưa có tập nào
             </h2>
             <p className="mt-1.5 max-w-md text-sm text-[var(--text-secondary)]">
-              Dán hàng loạt link video Facebook hoặc dùng nút Bookmarklet 1-Click
-              để gom các tập phim bị cắt trên YouTube vào chung 1 nơi.
+              {isAdmin
+                ? 'Dán hàng loạt link video Facebook hoặc dùng nút Bookmarklet 1-Click để gom các tập phim bị cắt trên YouTube vào chung 1 nơi.'
+                : 'Quản trị viên chưa thêm phim Facebook nào vào kho chung. Hãy quay lại sau hoặc xem các phim YouTube ở tab Đã đăng ký.'}
             </p>
-            <button
-              type="button"
-              onClick={() => {
-                setFbImportDefaultSeries('');
-                setIsFbImportOpen(true);
-              }}
-              className="mt-5 inline-flex h-10 items-center gap-2 rounded-xl bg-[var(--accent-primary)] px-5 text-sm font-semibold text-[var(--accent-foreground)] transition-opacity hover:opacity-90 cursor-pointer"
-            >
-              <span>+ Nhập Link FB ngay</span>
-            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setFbImportDefaultSeries('');
+                  setIsFbImportOpen(true);
+                }}
+                className="mt-5 inline-flex h-10 items-center gap-2 rounded-xl bg-[var(--accent-primary)] px-5 text-sm font-semibold text-[var(--accent-foreground)] transition-opacity hover:opacity-90 cursor-pointer"
+              >
+                <span>+ Nhập Link FB ngay</span>
+              </button>
+            )}
           </section>
-        ) : authStatus === 'authenticated' &&
+        ) : (authStatus === 'authenticated' || allVideos.length > 0) &&
           ((viewMode === 'cinema' &&
             videoType === 'episode' &&
             selectedChannelIds.size > 0) ||
@@ -3269,11 +3355,15 @@ export function UnifiedCinemaWorkspace({
             onSelectSeries={handleSelectSeries}
             onUpdateSeriesStatus={handleUpdateSeriesStatus}
             onVideoUnavailable={handleVideoUnavailable}
-            onOpenVault={() => setIsVaultOpen(true)}
+            onOpenVault={isAdmin ? () => setIsVaultOpen(true) : undefined}
           />
         ) : (
           <StructuredCinemaRows
-            authStatus={authStatus}
+            authStatus={
+              authStatus === 'authenticated' || allVideos.length > 0
+                ? 'authenticated'
+                : authStatus
+            }
             selectedChannelCount={selectedChannelIds.size}
             videos={displayFeedVideos}
             activeVideoId={activeVideo?.video_id ?? null}
