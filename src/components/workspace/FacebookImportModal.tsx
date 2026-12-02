@@ -10,6 +10,10 @@ import {
   Copy,
   Sparkles,
   Film,
+  AlertTriangle,
+  CheckCircle2,
+  RefreshCw,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -20,9 +24,27 @@ import type {
   UserCategoryItem,
 } from '@/types/workspace';
 
+export interface FacebookImportReport {
+  totalSubmitted: number;
+  importedCount: number;
+  primarySeriesTitle: string | null;
+  unitLabel: 'Mùa' | 'Phần' | 'Tập';
+  failedLinks: Array<{ url: string; reason: string }>;
+  duplicateLabels: Array<{ label: string; count: number }>;
+  missingNumbers: number[];
+  seriesReports?: Array<{
+    seriesTitle: string;
+    totalEpisodes: number;
+    unitLabel: 'Mùa' | 'Phần' | 'Tập';
+    duplicateLabels: Array<{ label: string; count: number }>;
+    missingNumbers: number[];
+  }>;
+}
+
 interface FacebookImportModalProps {
   open: boolean;
   onClose: () => void;
+  onOpenOrganizer?: () => void;
   existingSeriesTitles: string[];
   userCategories: UserCategoryItem[];
   defaultSeriesTitle?: string;
@@ -124,6 +146,7 @@ function buildFacebookBookmarkletCode(origin: string): string {
 export function FacebookImportModal({
   open,
   onClose,
+  onOpenOrganizer,
   existingSeriesTitles,
   userCategories,
   defaultSeriesTitle = '',
@@ -144,14 +167,25 @@ export function FacebookImportModal({
 
   const [selectedCategory, setSelectedCategory] = useState('');
   const [isImporting, setIsImporting] = useState(false);
+  const [importReport, setImportReport] = useState<FacebookImportReport | null>(
+    null,
+  );
 
   const [copiedCode, setCopiedCode] = useState(false);
   const bookmarkletAnchorRef = useRef<HTMLAnchorElement>(null);
 
+  const handleCloseModal = () => {
+    setImportReport(null);
+    onClose();
+  };
+
   useEffect(() => {
     if (!open) return;
     function handleEsc(e: KeyboardEvent) {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') {
+        setImportReport(null);
+        onClose();
+      }
     }
     window.addEventListener('keydown', handleEsc);
     return () => window.removeEventListener('keydown', handleEsc);
@@ -177,20 +211,20 @@ export function FacebookImportModal({
 
   if (!open) return null;
 
-  const handleBulkImport = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (parsedItems.length === 0 || isImporting) return;
+  const executeImport = async (
+    itemsToImport: ParsedFacebookImportItem[],
+    effectiveSeries?: string,
+  ) => {
+    if (itemsToImport.length === 0 || isImporting) return;
 
     setIsImporting(true);
     try {
-      const effectiveSeriesTitle =
-        targetSeriesTitle.trim() || parsedInput.embeddedSeriesTitle || undefined;
       const res = await fetch('/api/videos/import-facebook', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          items: parsedItems,
-          targetSeriesTitle: effectiveSeriesTitle,
+          items: itemsToImport,
+          targetSeriesTitle: effectiveSeries,
           category: selectedCategory || undefined,
         }),
       });
@@ -198,6 +232,7 @@ export function FacebookImportModal({
         importedCount?: number;
         summaryMessage?: string;
         warning?: string | null;
+        report?: FacebookImportReport;
         channels?: ChannelWithSelection[];
         videos?: CinemaVideoItem[];
         error?: string;
@@ -209,21 +244,57 @@ export function FacebookImportModal({
       }
 
       onImported({ channels: payload.channels, videos: payload.videos });
+
+      const rep = payload.report;
+      const hasIssues = Boolean(
+        rep &&
+          (rep.failedLinks.length > 0 ||
+            rep.duplicateLabels.length > 0 ||
+            rep.missingNumbers.length > 0 ||
+            rep.seriesReports?.some(
+              (s) => s.duplicateLabels.length > 0 || s.missingNumbers.length > 0,
+            )),
+      );
+
       if (payload.warning) {
         toast.warning(payload.warning);
       } else {
         toast.success(
           payload.summaryMessage ||
-            `Đã nhập thành công ${payload.importedCount ?? parsedItems.length} tập phim từ Facebook!`,
+            `Đã lưu thành công ${payload.importedCount ?? itemsToImport.length} tập phim từ Facebook!`,
         );
       }
-      setRawUrlsText('');
-      onClose();
+
+      if (hasIssues && rep) {
+        setImportReport(rep);
+        setRawUrlsText(rep.failedLinks.map((f) => f.url).join('\n'));
+      } else {
+        setImportReport(null);
+        setRawUrlsText('');
+        onClose();
+      }
     } catch {
       toast.error('Lỗi kết nối khi nhập danh sách link Facebook.');
     } finally {
       setIsImporting(false);
     }
+  };
+
+  const handleBulkImport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const effectiveSeriesTitle =
+      targetSeriesTitle.trim() || parsedInput.embeddedSeriesTitle || undefined;
+    await executeImport(parsedItems, effectiveSeriesTitle);
+  };
+
+  const handleRetryFailedLinks = async () => {
+    if (!importReport || importReport.failedLinks.length === 0 || isImporting) {
+      return;
+    }
+    const retryItems = importReport.failedLinks.map((f) => ({ url: f.url }));
+    const effectiveSeriesTitle =
+      targetSeriesTitle.trim() || importReport.primarySeriesTitle || undefined;
+    await executeImport(retryItems, effectiveSeriesTitle);
   };
 
   const handleCopyBookmarklet = async () => {
@@ -246,11 +317,11 @@ export function FacebookImportModal({
       className="fixed inset-0 z-[60] flex items-center justify-center p-4"
     >
       <div
-        onClick={onClose}
+        onClick={handleCloseModal}
         className="absolute inset-0 bg-black/65 backdrop-blur-sm"
       />
 
-      <div className="relative z-10 flex w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-2xl">
+      <div className="relative z-10 flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-2xl">
         {/* Header */}
         <div className="flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
@@ -269,7 +340,7 @@ export function FacebookImportModal({
 
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleCloseModal}
             aria-label="Đóng cửa sổ nhập Facebook"
             className="flex size-8 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] cursor-pointer"
           >
@@ -307,7 +378,102 @@ export function FacebookImportModal({
 
         {/* Nội dung Tab */}
         {activeTab === 'paste' ? (
-          <form onSubmit={handleBulkImport} className="flex flex-col gap-3.5 p-5">
+          <form
+            onSubmit={handleBulkImport}
+            className="flex flex-col gap-3.5 overflow-y-auto p-5"
+          >
+            {/* Báo cáo chi tiết sau khi nhập (Link lỗi, Trùng nhãn, Khuyết mùa/tập) */}
+            {importReport && (
+              <div className="flex flex-col gap-2.5 rounded-xl border border-amber-500/40 bg-amber-500/10 p-3.5 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2 font-semibold text-emerald-500 dark:text-emerald-400">
+                    <CheckCircle2 className="size-4 shrink-0" />
+                    <span>
+                      Đã lưu {importReport.importedCount}/{importReport.totalSubmitted} tập
+                      {importReport.primarySeriesTitle
+                        ? ` vào bộ "${importReport.primarySeriesTitle}"`
+                        : ''}
+                    </span>
+                  </div>
+                </div>
+
+                {importReport.missingNumbers.length > 0 && (
+                  <div className="flex items-start gap-2 text-amber-600 dark:text-amber-300">
+                    <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                    <span>
+                      <strong>
+                        Thiếu {importReport.unitLabel}{' '}
+                        {importReport.missingNumbers.join(', ')}
+                      </strong>{' '}
+                      trong dãy số của bộ phim — bạn có thể dán bù link ở ô bên dưới.
+                    </span>
+                  </div>
+                )}
+
+                {importReport.duplicateLabels.length > 0 && (
+                  <div className="flex items-start gap-2 text-amber-600 dark:text-amber-300">
+                    <AlertTriangle className="mt-0.5 size-3.5 shrink-0" />
+                    <span>
+                      <strong>Trùng nhãn:</strong>{' '}
+                      {importReport.duplicateLabels
+                        .map((d) => `${d.label} (${d.count} video)`)
+                        .join(', ')}
+                    </span>
+                  </div>
+                )}
+
+                {importReport.failedLinks.length > 0 && (
+                  <div className="flex flex-col gap-1.5 rounded-lg border border-rose-500/35 bg-rose-500/10 p-2.5">
+                    <p className="font-semibold text-rose-500 dark:text-rose-300">
+                      {importReport.failedLinks.length} link gặp lỗi / bị Facebook chặn quét:
+                    </p>
+                    <ul className="max-h-24 space-y-1 overflow-y-auto text-[11px] text-[var(--text-secondary)]">
+                      {importReport.failedLinks.map((fl) => (
+                        <li key={fl.url} className="truncate">
+                          • <span className="font-mono">{fl.url}</span> — {fl.reason}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                  {importReport.failedLinks.length > 0 && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={isImporting}
+                      onClick={() => void handleRetryFailedLinks()}
+                      className="h-8 rounded-lg bg-rose-600 px-3 text-xs font-semibold text-white hover:bg-rose-500 cursor-pointer"
+                    >
+                      <RefreshCw
+                        className={`mr-1.5 size-3.5 ${isImporting ? 'animate-spin' : ''}`}
+                      />
+                      <span>
+                        Thử lại {importReport.failedLinks.length} link lỗi
+                      </span>
+                    </Button>
+                  )}
+
+                  {onOpenOrganizer && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        handleCloseModal();
+                        onOpenOrganizer();
+                      }}
+                      className="h-8 rounded-lg border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <SlidersHorizontal className="mr-1.5 size-3.5" />
+                      <span>Mở Quản lý Bộ &amp; Tập</span>
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
+
             {/* Ô Dán danh sách link Facebook đặt lên ĐẦU TIÊN và nổi bật nhất */}
             <div>
               <div className="mb-1.5 flex items-center justify-between gap-2">

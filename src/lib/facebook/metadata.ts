@@ -11,6 +11,8 @@ export interface FacebookOgMetadata {
   ogImage: string | null;
   authorName: string | null;
   bestTitle: string | null;
+  ok: boolean;
+  errorReason?: string;
 }
 
 const FB_CRAWLER_UA =
@@ -70,11 +72,7 @@ function isGenericFacebookText(text: string | null | undefined): boolean {
   );
 }
 
-/**
- * Gửi GET tới URL Facebook (tự theo redirect từ fb.watch, /share/v/, /reel/, /watch/?v=)
- * bằng User-Agent `facebookexternalhit/1.1` để trích xuất og:title, og:description, og:image & tên Fanpage.
- */
-export async function fetchFacebookOpenGraphMetadata(
+async function fetchFacebookOgOnce(
   rawUrl: string,
 ): Promise<FacebookOgMetadata> {
   const fallback: FacebookOgMetadata = {
@@ -84,10 +82,11 @@ export async function fetchFacebookOpenGraphMetadata(
     ogImage: null,
     authorName: null,
     bestTitle: null,
+    ok: false,
   };
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 6500);
+  const timer = setTimeout(() => controller.abort(), 7000);
 
   try {
     const res = await fetch(rawUrl, {
@@ -103,10 +102,14 @@ export async function fetchFacebookOpenGraphMetadata(
 
     const finalUrl = res.url || rawUrl;
     if (!res.ok) {
-      return { ...fallback, finalUrl };
+      return {
+        ...fallback,
+        finalUrl,
+        errorReason: `Facebook trả về HTTP ${res.status}`,
+      };
     }
 
-    // Chỉ đọc phần <head> + đầu <body> (~120KB) để nhanh và nhẹ RAM
+    // Chỉ đọc phần <head> + đầu <body> (~140KB) để nhanh và nhẹ RAM
     const fullHtml = (await res.text()).slice(0, 140_000);
 
     const ogTitleRaw = extractMetaContent(fullHtml, 'og:title');
@@ -126,13 +129,11 @@ export async function fetchFacebookOpenGraphMetadata(
     const ogImage =
       ogImageRaw && /^https?:\/\//i.test(ogImageRaw) ? ogImageRaw : null;
 
-    // Trên Facebook:
-    // - og:title thường có dạng "Nội dung | Tên Fanpage" hoặc chỉ là "Tên Fanpage" (khi bài ngắn/video)
-    // - og:description thường chứa nội dung bài đăng / tên phim thật
     let authorName: string | null = null;
     let titleFromOgTitle: string | null = null;
 
-    const primaryHeading = ogTitle || (isGenericFacebookText(htmlTitle) ? null : htmlTitle);
+    const primaryHeading =
+      ogTitle || (isGenericFacebookText(htmlTitle) ? null : htmlTitle);
     if (primaryHeading) {
       const cleanedHeading = primaryHeading
         .replace(/\s*\|\s*Facebook$/i, '')
@@ -151,14 +152,12 @@ export async function fetchFacebookOpenGraphMetadata(
           titleFromOgTitle = cleanedHeading;
         }
       } else if (ogDescription && cleanedHeading.length <= 45) {
-        // Khi có og:description dài và og:title ngắn -> og:title chính là tên Fanpage!
         authorName = cleanedHeading;
       } else {
         titleFromOgTitle = cleanedHeading;
       }
     }
 
-    // Chọn tiêu đề giàu thông tin nhất (ưu tiên og:description nếu og:title chỉ là tên Fanpage)
     const firstDescLine = ogDescription
       ? ogDescription.split(/\r?\n|\.\s/)[0]?.trim().slice(0, 160) || null
       : null;
@@ -169,6 +168,8 @@ export async function fetchFacebookOpenGraphMetadata(
       ogTitle ||
       null;
 
+    const hasMetadata = Boolean(bestTitle || ogDescription || ogImage);
+
     return {
       finalUrl,
       ogTitle,
@@ -176,12 +177,38 @@ export async function fetchFacebookOpenGraphMetadata(
       ogImage,
       authorName,
       bestTitle,
+      ok: hasMetadata,
+      errorReason: hasMetadata
+        ? undefined
+        : 'Facebook chặn hoặc không trả về metadata bài viết',
     };
-  } catch {
-    return fallback;
+  } catch (err) {
+    const isAbort =
+      err instanceof Error &&
+      (err.name === 'AbortError' || err.message.toLowerCase().includes('abort'));
+    return {
+      ...fallback,
+      errorReason: isAbort
+        ? 'Quá thời gian kết nối (Timeout)'
+        : 'Lỗi mạng khi quét link Facebook',
+    };
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * Gửi GET tới URL Facebook (tự theo redirect từ fb.watch, /share/v/, /reel/, /watch/?v=)
+ * bằng User-Agent `facebookexternalhit/1.1` kèm tự động retry 1 lần nếu Facebook rate-limit/lỗi tạm thời.
+ */
+export async function fetchFacebookOpenGraphMetadata(
+  rawUrl: string,
+): Promise<FacebookOgMetadata> {
+  const first = await fetchFacebookOgOnce(rawUrl);
+  if (first.ok) return first;
+  await new Promise((resolve) => setTimeout(resolve, 450));
+  const second = await fetchFacebookOgOnce(rawUrl);
+  return second.ok ? second : first;
 }
 
 export interface ParsedFbBatchItem {

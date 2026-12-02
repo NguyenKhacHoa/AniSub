@@ -279,6 +279,15 @@ export function cleanSeriesTitleFromMetadata(rawTitle: string): string {
     if (meaningful) cleaned = meaningful;
   }
 
+  // Cắt bỏ các cụm mô tả nội dung thường gặp ở cuối tiêu đề review/phim ngắn
+  cleaned = cleaned
+    .replace(/\b(?:tóm\s*tắt|tom\s*tat|review\s*phim|review)\s*:.*$/gi, ' ')
+    .replace(
+      /\b(?:full\s*thuyết\s*minh|full\s*thuyet\s*minh|tập\s*cuối|tap\s*cuoi)\b.*$/gi,
+      ' ',
+    )
+    .replace(/\b(?:end)\b\s*$/gi, ' ');
+
   // Loại bỏ các nhãn mùa/phần/tập và hậu tố chất lượng
   cleaned = cleaned
     .replace(
@@ -293,13 +302,152 @@ export function cleanSeriesTitleFromMetadata(rawTitle: string): string {
     .replace(/\s{2,}/g, ' ')
     .trim();
 
-  // Nếu còn phụ đề mô tả dài phía sau dấu " - " / " – " / " — " mà tên chính phía trước đã đủ rõ (>= 4 ký tự) -> cắt lấy tên chính
+  // Nếu còn phụ đề mô tả phía sau dấu ":" / "-" / "–" / "—" / "|" mà tên chính phía trước đã dài >= 15 ký tự -> cắt lấy tên chính
+  const colonOrPipeSplit = cleaned.split(/\s*[:|]\s+/);
+  if (colonOrPipeSplit.length >= 2 && colonOrPipeSplit[0].trim().length >= 15) {
+    cleaned = colonOrPipeSplit[0].trim();
+  }
+
   const dashSplit = cleaned.split(/\s+[-–—]\s+/);
   if (dashSplit.length >= 2 && dashSplit[0].trim().length >= 4) {
     cleaned = dashSplit[0].trim();
   }
 
   return cleaned.replace(/^[\s:|–—\-•.,/\\]+|[\s:|–—\-•.,/\\]+$/g, '').trim();
+}
+
+/**
+ * So khớp tiền tố / bao hàm thông minh giữa tên bộ phim mới với danh sách bộ phim đã có.
+ * Nếu tên mới chứa trọn vẹn tên bộ đã có (hoặc ngược lại) và phần trùng khớp >= 18 ký tự -> tự gộp vào bộ gốc đã có.
+ */
+export function matchExistingSeriesTitle(
+  candidateTitle: string,
+  existingTitles: string[],
+): string | null {
+  const candidateSlug = normalizeSeriesSlug(candidateTitle);
+  if (!candidateSlug) return null;
+
+  let bestMatch: { title: string; slugLen: number } | null = null;
+
+  for (const existing of existingTitles) {
+    const existingSlug = normalizeSeriesSlug(existing);
+    if (!existingSlug) continue;
+
+    if (candidateSlug === existingSlug) {
+      return existing;
+    }
+
+    const shorterLen = Math.min(candidateSlug.length, existingSlug.length);
+    if (
+      shorterLen >= 18 &&
+      (candidateSlug.includes(existingSlug) ||
+        existingSlug.includes(candidateSlug))
+    ) {
+      if (!bestMatch || existingSlug.length > bestMatch.slugLen) {
+        bestMatch = { title: existing, slugLen: existingSlug.length };
+      }
+    }
+  }
+
+  return bestMatch?.title ?? null;
+}
+
+export interface SeriesCoverageReport {
+  seriesTitle: string;
+  totalEpisodes: number;
+  unitLabel: 'Mùa' | 'Phần' | 'Tập';
+  duplicateLabels: Array<{ label: string; count: number }>;
+  missingNumbers: number[];
+}
+
+/**
+ * Phân tích độ phủ số mùa/phần/tập của một bộ phim:
+ * - Phát hiện các nhãn bị trùng (ví dụ 2 video cùng gắn "Mùa 6").
+ * - Dò dãy số nguyên từ min đến max (hỗ trợ cả dải "Mùa 1 - 4") để phát hiện các số bị khuyết ở giữa.
+ */
+export function analyzeSeriesCoverage(
+  seriesTitle: string,
+  episodes: Array<{
+    episodeLabel?: string | null;
+    episodeNumber?: number | null;
+  }>,
+): SeriesCoverageReport {
+  const labelCounts = new Map<string, { display: string; count: number }>();
+  const coveredNumbers = new Set<number>();
+  let seasonHits = 0;
+  let partHits = 0;
+
+  for (const ep of episodes) {
+    const rawLabel = (ep.episodeLabel || '').trim();
+    const normLabel = normalizeSeriesSlug(rawLabel);
+    if (normLabel) {
+      const prev = labelCounts.get(normLabel);
+      if (prev) {
+        prev.count += 1;
+      } else {
+        labelCounts.set(normLabel, { display: rawLabel, count: 1 });
+      }
+    }
+
+    if (/^(?:mùa|mua|season)/i.test(rawLabel)) seasonHits += 1;
+    else if (/^(?:phần|phan)/i.test(rawLabel)) partHits += 1;
+
+    const rangeMatch = rawLabel.match(
+      /(?:mùa|mua|season|ss|phần|phan|tập|tap|ep|episode)\s*\.?\s*(\d{1,4})(?:\s*[-–~&+]\s*(\d{1,4}))?/i,
+    );
+    if (rangeMatch) {
+      const start = Number.parseInt(rangeMatch[1], 10);
+      const end = rangeMatch[2]
+        ? Number.parseInt(rangeMatch[2], 10)
+        : start;
+      if (Number.isFinite(start) && Number.isFinite(end) && end >= start && end - start <= 100) {
+        for (let n = start; n <= end; n += 1) {
+          coveredNumbers.add(n);
+        }
+      } else if (Number.isFinite(start)) {
+        coveredNumbers.add(start);
+      }
+    } else if (
+      typeof ep.episodeNumber === 'number' &&
+      Number.isFinite(ep.episodeNumber) &&
+      ep.episodeNumber > 0
+    ) {
+      coveredNumbers.add(Math.floor(ep.episodeNumber));
+    }
+  }
+
+  const duplicateLabels = Array.from(labelCounts.values())
+    .filter((entry) => entry.count >= 2)
+    .map((entry) => ({ label: entry.display, count: entry.count }));
+
+  const missingNumbers: number[] = [];
+  if (coveredNumbers.size >= 2) {
+    const nums = Array.from(coveredNumbers);
+    const minN = Math.min(...nums);
+    const maxN = Math.max(...nums);
+    if (maxN - minN <= 200) {
+      for (let n = minN; n <= maxN; n += 1) {
+        if (!coveredNumbers.has(n)) {
+          missingNumbers.push(n);
+        }
+      }
+    }
+  }
+
+  const unitLabel: 'Mùa' | 'Phần' | 'Tập' =
+    seasonHits > 0 && seasonHits >= partHits
+      ? 'Mùa'
+      : partHits > 0
+        ? 'Phần'
+        : 'Tập';
+
+  return {
+    seriesTitle,
+    totalEpisodes: episodes.length,
+    unitLabel,
+    duplicateLabels,
+    missingNumbers,
+  };
 }
 
 /**

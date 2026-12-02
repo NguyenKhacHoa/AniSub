@@ -413,9 +413,19 @@ export function UnifiedCinemaWorkspace({
         });
         const payload = (await res.json().catch(() => ({}))) as {
           importedCount?: number;
+          seriesNames?: string[];
           seriesTitles?: string[];
           summaryMessage?: string;
           warning?: string | null;
+          report?: {
+            totalSubmitted?: number;
+            importedCount?: number;
+            primarySeriesTitle?: string | null;
+            unitLabel?: 'Mùa' | 'Phần' | 'Tập';
+            failedLinks?: Array<{ url: string; reason: string }>;
+            duplicateLabels?: Array<{ label: string; count: number }>;
+            missingNumbers?: number[];
+          };
           channels?: ChannelWithSelection[];
           videos?: CinemaVideoItem[];
           error?: string;
@@ -433,11 +443,42 @@ export function UnifiedCinemaWorkspace({
         if (Array.isArray(payload.channels)) setChannels(payload.channels);
         if (Array.isArray(payload.videos)) setAllVideos(payload.videos);
 
+        const rep = payload.report;
+        const missingCount = rep?.missingNumbers?.length ?? 0;
+        const dupCount = rep?.duplicateLabels?.length ?? 0;
+        const failCount = rep?.failedLinks?.length ?? 0;
+
         if (payload.warning) {
           toast.warning(payload.warning);
+        } else if (missingCount > 0 || dupCount > 0 || failCount > 0) {
+          const issues: string[] = [];
+          if (missingCount > 0) {
+            issues.push(
+              `Thiếu ${rep?.unitLabel || 'Mùa'} ${rep!.missingNumbers!.slice(0, 6).join(', ')}`,
+            );
+          }
+          if (dupCount > 0) {
+            issues.push(
+              `Trùng ${rep!.duplicateLabels!.map((d) => `${d.label} (${d.count})`).slice(0, 3).join(', ')}`,
+            );
+          }
+          if (failCount > 0) {
+            issues.push(`${failCount} link lỗi`);
+          }
+          toast.warning(
+            `${payload.summaryMessage || 'Đã lưu video Facebook.'} ⚠️ ${issues.join(' • ')}`,
+            {
+              duration: 9000,
+              action: {
+                label: 'Quản lý Bộ & Tập',
+                onClick: () => setIsFbOrganizerOpen(true),
+              },
+            },
+          );
         } else {
           const count = payload.importedCount ?? items.length;
-          const mainSeries = payload.seriesTitles?.[0];
+          const mainSeries =
+            payload.seriesNames?.[0] || payload.seriesTitles?.[0];
           toast.success(
             payload.summaryMessage ||
               (mainSeries
@@ -3254,6 +3295,7 @@ export function UnifiedCinemaWorkspace({
       <FacebookImportModal
         open={isFbImportOpen}
         onClose={() => setIsFbImportOpen(false)}
+        onOpenOrganizer={() => setIsFbOrganizerOpen(true)}
         existingSeriesTitles={allSeriesGroups.map((s) => s.seriesTitle)}
         userCategories={userCategories}
         defaultSeriesTitle={fbImportDefaultSeries}
