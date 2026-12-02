@@ -7,7 +7,10 @@ import {
   normalizeSeriesSlug,
 } from '@/lib/series-parser';
 import { parseFacebookItemByRegex } from '@/lib/facebook/metadata';
-import { normalizeFacebookVideoUrl } from '@/app/api/videos/import-facebook/route';
+import {
+  normalizeFacebookVideoUrl,
+  sanitizeFacebookAuthorName,
+} from '@/app/api/videos/import-facebook/route';
 import { loadWorkspaceDataForUser } from '@/lib/workspace/loader';
 
 export const dynamic = 'force-dynamic';
@@ -253,6 +256,30 @@ export async function POST() {
     }
   }
 
+  // 2b. Dọn sạch tên kênh rác như "(3) Facebook" hoặc "Đoạn chat" trên các kênh FB cũ của user
+  const fbChannelIds = Array.from(
+    new Set(
+      rows
+        .map((r) => r.channel_id)
+        .filter((cid): cid is string => Boolean(cid && cid.startsWith('fb_'))),
+    ),
+  );
+  if (fbChannelIds.length > 0) {
+    const { data: fbChannels } = await admin
+      .from('channels')
+      .select('channel_id, title')
+      .in('channel_id', fbChannelIds);
+    for (const ch of fbChannels ?? []) {
+      const cleanedCh = sanitizeFacebookAuthorName(ch.title);
+      if (!cleanedCh && ch.title !== 'Facebook Video') {
+        await admin
+          .from('channels')
+          .update({ title: 'Facebook Video', updated_at: new Date().toISOString() })
+          .eq('channel_id', ch.channel_id);
+      }
+    }
+  }
+
   const workspace = await loadWorkspaceDataForUser(auth.userId);
   const summaryMessage =
     deletedIds.length > 0
@@ -280,6 +307,7 @@ export interface FacebookOrganizeUpdateItem {
   episodeLabel?: string | null;
   playlistPosition?: number | null;
   category?: string | null;
+  channelTitle?: string | null;
   thumbnailUrl?: string | null;
   mergeWithYoutube?: boolean;
   delete?: boolean;
@@ -403,10 +431,38 @@ export async function PATCH(request: Request) {
     episode_number: number | null;
   }> = [];
 
+  const upsertedChannelByTitle = new Map<string, string>();
+
   for (const item of editItems) {
     const rawPayload: Record<string, unknown> = {};
     if (typeof item.title === 'string' && item.title.trim()) {
       rawPayload.title = item.title.trim();
+    }
+    if (item.channelTitle !== undefined) {
+      const cleanChannel = sanitizeFacebookAuthorName(item.channelTitle);
+      if (cleanChannel) {
+        let fbChannelId = upsertedChannelByTitle.get(cleanChannel);
+        if (!fbChannelId) {
+          const slug = normalizeSeriesSlug(cleanChannel)
+            .replace(/\s+/g, '_')
+            .slice(0, 24);
+          fbChannelId = slug
+            ? `fb_page_${slug}`
+            : `fb_import_${auth.userId.slice(0, 8)}`;
+          await admin.from('channels').upsert(
+            {
+              channel_id: fbChannelId,
+              title: cleanChannel,
+              custom_url: slug ? `@${slug}` : '@facebook',
+              websub_status: 'pending',
+              updated_at: new Date().toISOString(),
+            },
+            { onConflict: 'channel_id' },
+          );
+          upsertedChannelByTitle.set(cleanChannel, fbChannelId);
+        }
+        rawPayload.channel_id = fbChannelId;
+      }
     }
     if (item.seriesName !== undefined) {
       rawPayload.series_name = item.seriesName?.trim() || null;

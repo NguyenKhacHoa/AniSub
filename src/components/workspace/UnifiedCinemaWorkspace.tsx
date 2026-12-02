@@ -3377,6 +3377,10 @@ export function UnifiedCinemaWorkspace({
                 episode_label: u.episodeLabel,
                 playlist_position: u.playlistPosition,
                 detected_genre: u.category ? u.category : '',
+                channel_title:
+                  u.channelTitle && u.channelTitle.trim()
+                    ? u.channelTitle.trim()
+                    : v.channel_title,
                 thumbnail_url: u.thumbnailUrl ?? v.thumbnail_url,
                 merge_with_youtube: u.mergeWithYoutube,
               };

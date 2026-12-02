@@ -9,6 +9,7 @@ import {
 import { parseFacebookItemByRegex } from '@/lib/facebook/metadata';
 import { resolveVideoGenreForUser } from '@/lib/workspace/loader';
 import {
+  extractFanpageNameFromOgTitle,
   normalizeFacebookVideoUrl,
   parseFacebookDurationSeconds,
   sanitizeFacebookAuthorName,
@@ -129,15 +130,31 @@ describe('AniSub Facebook Cinema — Automated Test Suite', () => {
       expect(epRange.seriesTitle).toBe('Kiếm Lai');
     });
 
-    it('lọc bỏ các tên kênh UI rác của Facebook ("Đoạn chat", "Facebook", "Watch", "Reels")', () => {
+    it('lọc bỏ các tên kênh UI rác của Facebook ("(3) Facebook", "Đoạn chat", "Watch", "Reels") và bóc chuẩn tên Fanpage từ og:title', () => {
+      expect(sanitizeFacebookAuthorName('(3) Facebook')).toBeNull();
+      expect(sanitizeFacebookAuthorName('(12) Facebook')).toBeNull();
+      expect(sanitizeFacebookAuthorName('Facebook')).toBeNull();
       expect(sanitizeFacebookAuthorName('Đoạn chat')).toBeNull();
       expect(sanitizeFacebookAuthorName('Thông báo')).toBeNull();
-      expect(sanitizeFacebookAuthorName('Facebook')).toBeNull();
       expect(sanitizeFacebookAuthorName('Watch')).toBeNull();
       expect(sanitizeFacebookAuthorName('Reels')).toBeNull();
+      expect(sanitizeFacebookAuthorName('Mễ Lạc Review · Theo dõi')).toBe(
+        'Mễ Lạc Review',
+      );
       expect(sanitizeFacebookAuthorName('Rạp Phim Hoạt Hình 2D')).toBe(
         'Rạp Phim Hoạt Hình 2D',
       );
+
+      expect(extractFanpageNameFromOgTitle('Mễ Lạc Review | Facebook')).toBe(
+        'Mễ Lạc Review',
+      );
+      expect(extractFanpageNameFromOgTitle('Mễ Lạc Review - Facebook')).toBe(
+        'Mễ Lạc Review',
+      );
+      expect(
+        extractFanpageNameFromOgTitle('Mùa 1 - 4 Sơn Hải | Mễ Lạc Review'),
+      ).toBe('Mễ Lạc Review');
+      expect(extractFanpageNameFromOgTitle('(3) Facebook')).toBeNull();
     });
 
     it('sinh video_id duy nhất fb_<fbVideoId> cho mọi định dạng URL Facebook', () => {
@@ -509,6 +526,7 @@ describe('AniSub Facebook Cinema — Automated Test Suite', () => {
       expect(decoded).toContain('[role="main"]');
       expect(decoded).toContain('getBoundingClientRect');
       expect(decoded).toContain('đoạn chat');
+      expect(decoded).not.toContain('document.title');
       expect(decoded).not.toContain('fetch(');
     });
   });

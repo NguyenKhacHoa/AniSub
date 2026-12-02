@@ -41,6 +41,7 @@ interface FacebookSeriesOrganizerProps {
       episodeLabel: string | null;
       playlistPosition: number;
       category: string | null;
+      channelTitle?: string | null;
       thumbnailUrl: string | null;
       mergeWithYoutube: boolean;
     }>,
@@ -60,6 +61,7 @@ interface DraftVideoItem {
   episodeLabel: string;
   playlistPosition: number;
   category: string;
+  channelTitle: string;
   thumbnailUrl: string;
   mergeWithYoutube: boolean;
   deleted: boolean;
@@ -111,6 +113,11 @@ export function FacebookSeriesOrganizer({
         episodeLabel: savedLabel,
         playlistPosition: v.playlist_position ?? idx + 1,
         category: v.detected_genre?.trim() || '',
+        channelTitle:
+          v.channel_title &&
+          !/^(?:\(\d+\)\s*)?facebook$/i.test(v.channel_title.trim())
+            ? v.channel_title.trim()
+            : '',
         thumbnailUrl: v.thumbnail_url?.trim() || '',
         mergeWithYoutube: v.merge_with_youtube === true,
         deleted: false,
@@ -182,6 +189,7 @@ export function FacebookSeriesOrganizer({
   };
 
   const activeCategory = activeSeriesVideos[0]?.category ?? '';
+  const activeChannelTitle = activeSeriesVideos[0]?.channelTitle ?? '';
   const activeThumbnail = activeSeriesVideos[0]?.thumbnailUrl ?? '';
   const activeMergeWithYoutube =
     activeSeriesVideos.length > 0 &&
@@ -205,6 +213,16 @@ export function FacebookSeriesOrganizer({
     ensureDraftsInitialized((prev) =>
       prev.map((d) =>
         d.seriesName === activeSeriesName ? { ...d, category: nextCat } : d,
+      ),
+    );
+  };
+
+  const handleSeriesChannelTitleChange = (nextChannelTitle: string) => {
+    ensureDraftsInitialized((prev) =>
+      prev.map((d) =>
+        d.seriesName === activeSeriesName
+          ? { ...d, channelTitle: nextChannelTitle }
+          : d,
       ),
     );
   };
@@ -396,6 +414,7 @@ export function FacebookSeriesOrganizer({
         episodeLabel: d.episodeLabel.trim() || null,
         playlistPosition: d.playlistPosition,
         category: d.category || null,
+        channelTitle: d.channelTitle.trim() || null,
         thumbnailUrl: d.thumbnailUrl || null,
         mergeWithYoutube: d.mergeWithYoutube,
       }));
@@ -738,7 +757,7 @@ export function FacebookSeriesOrganizer({
               <>
                 {/* Khối thông tin Bộ phim */}
                 <div className="mb-3.5 grid grid-cols-1 gap-2.5 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3 sm:grid-cols-12">
-                  <div className="sm:col-span-5">
+                  <div className="sm:col-span-6">
                     <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
                       Tên bộ phim
                     </label>
@@ -775,7 +794,21 @@ export function FacebookSeriesOrganizer({
                     </select>
                   </div>
 
-                  <div className="sm:col-span-4">
+                  <div className="sm:col-span-3">
+                    <label className="mb-1 block text-[11px] font-medium text-[var(--text-secondary)]">
+                      Tên người đăng / Kênh
+                    </label>
+                    <Input
+                      value={activeChannelTitle}
+                      onChange={(e) =>
+                        handleSeriesChannelTitleChange(e.target.value)
+                      }
+                      placeholder="VD: Mễ Lạc Review..."
+                      className="h-8 rounded-lg border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-primary)]"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-12">
                     <label className="mb-1 flex items-center gap-1 text-[11px] font-medium text-[var(--text-secondary)]">
                       <ImageIcon className="size-3" />
                       <span>URL ảnh bìa (tùy chọn)</span>

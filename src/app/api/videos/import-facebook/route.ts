@@ -69,19 +69,53 @@ interface ImportFacebookItemInput {
 }
 
 const JUNK_FB_AUTHOR_RE =
-  /^(?:đoạn\s*chat|doan\s*chat|chats?|messenger|thông\s*báo|thong\s*bao|notifications?|trang\s*chủ|trang\s*chu|home|facebook|watch|reels?|videos?|bình\s*luận|binh\s*luan|comments?|menu|tìm\s*kiếm|tim\s*kiem|search)$/i;
+  /^(?:\(\d+\)\s*)?facebook$|^(?:đoạn\s*chat|doan\s*chat|chats?|messenger|thông\s*báo|thong\s*bao|notifications?|trang\s*chủ|trang\s*chu|home|watch|reels?|videos?|bình\s*luận|binh\s*luan|comments?|menu|tìm\s*kiếm|tim\s*kiem|search|theo\s*dõi|đang\s*theo\s*dõi|follow(?:ing)?|đăng\s*ký|đã\s*xác\s*minh|verified)$/i;
 
 /**
- * Lọc bỏ các nhãn giao diện rác của Facebook ("Đoạn chat", "Thông báo", "Trang chủ", "Facebook", "Watch", "Reels"...)
- * để không bao giờ lưu làm tên kênh hiển thị.
+ * Lọc bỏ các nhãn giao diện rác của Facebook ("(3) Facebook", "Đoạn chat", "Thông báo", "Trang chủ", "Watch", "Reels"...)
+ * và loại bỏ các nút hành động dính kèm ("Theo dõi", "Đăng ký", "Đã xác minh", "·") để không bao giờ lưu làm tên kênh hiển thị.
  */
 export function sanitizeFacebookAuthorName(
   raw: string | null | undefined,
 ): string | null {
-  const cleaned = (raw ?? '').replace(/\s+/g, ' ').trim();
+  const cleaned = (raw ?? '')
+    .replace(
+      /(?:·|•|\btheo\s*dõi\b|\bđang\s*theo\s*dõi\b|\bđăng\s*ký\b|\bđã\s*xác\s*minh\b|\bfollow(?:ing)?\b|\bverified\b)/gi,
+      ' ',
+    )
+    .replace(/\s+/g, ' ')
+    .trim();
   if (!cleaned || cleaned.length < 2) return null;
   if (JUNK_FB_AUTHOR_RE.test(cleaned)) return null;
   return cleaned.slice(0, 80);
+}
+
+/**
+ * Bóc tên Fanpage thật từ thẻ `og:title` của Facebook:
+ * - "Mễ Lạc Review | Facebook" -> "Mễ Lạc Review"
+ * - "Mễ Lạc Review - Facebook" -> "Mễ Lạc Review"
+ * - "Mùa 1 - 4 Sơn Hải | Mễ Lạc Review" -> "Mễ Lạc Review"
+ */
+export function extractFanpageNameFromOgTitle(
+  ogTitle: string | null | undefined,
+): string | null {
+  const raw = (ogTitle ?? '').replace(/\s+/g, ' ').trim();
+  if (!raw) return null;
+
+  const withoutFbSuffix = raw
+    .replace(/\s*[|\-–—]\s*(?:\(\d+\)\s*)?facebook$/i, '')
+    .trim();
+
+  if (withoutFbSuffix.includes('|')) {
+    const parts = withoutFbSuffix
+      .split('|')
+      .map((p) => p.trim())
+      .filter(Boolean);
+    const candidate = parts[parts.length - 1];
+    return sanitizeFacebookAuthorName(candidate);
+  }
+
+  return sanitizeFacebookAuthorName(withoutFbSuffix);
 }
 
 /**
@@ -352,6 +386,7 @@ export async function POST(request: Request) {
         const authorName =
           sanitizeFacebookAuthorName(entry.bookmarkletAuthor) ||
           sanitizeFacebookAuthorName(og.authorName) ||
+          extractFanpageNameFromOgTitle(og.ogTitle) ||
           null;
         const ogTitle = og.ogTitle ?? null;
         const ogDescription = og.ogDescription ?? null;
