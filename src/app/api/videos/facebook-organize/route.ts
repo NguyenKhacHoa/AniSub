@@ -313,11 +313,22 @@ export interface FacebookOrganizeUpdateItem {
   delete?: boolean;
 }
 
+export interface FacebookSeriesBatchUpdate {
+  videoIds: string[];
+  originalSeriesTitle?: string | null;
+  seriesName?: string | null;
+  category?: string | null;
+  channelTitle?: string | null;
+  thumbnailUrl?: string | null;
+  mergeWithYoutube?: boolean;
+}
+
 /**
  * PATCH /api/videos/facebook-organize
- * Lưu hàng loạt thay đổi cho Kho Phim FB: đổi tên bộ, cập nhật số tập (`episode_number`),
- * thứ tự (`playlist_position`), thể loại (`detected_genre`), ảnh bìa (`thumbnail_url`),
- * công tắc nối sang YouTube (`merge_with_youtube`), chuyển video sang bộ khác hoặc xóa video.
+ * Lưu hàng loạt thay đổi cho Kho Phim FB:
+ * - Hỗ trợ `seriesUpdates` cập nhật ĐỒNG LOẠT 100% tập của bộ phim trong 1 lệnh UPDATE duy nhất
+ *   (theo `video_id IN (videoIds)` HOẶC `source_platform = 'facebook' AND imported_by_user_id = user.id AND series_name = originalSeriesTitle`).
+ * - Hỗ trợ `updates` chi tiết từng tập (chạy song song theo lô 10 tập/lần).
  */
 export async function PATCH(request: Request) {
   const auth = await verifyWhitelistedUser();
@@ -327,8 +338,11 @@ export async function PATCH(request: Request) {
 
   let body: {
     updates?: FacebookOrganizeUpdateItem[];
+    seriesUpdates?: FacebookSeriesBatchUpdate[];
     videoIds?: string[];
+    originalSeriesTitle?: string | null;
     category?: string | null;
+    channelTitle?: string | null;
     seriesName?: string | null;
     thumbnailUrl?: string | null;
     mergeWithYoutube?: boolean;
@@ -339,27 +353,33 @@ export async function PATCH(request: Request) {
     return NextResponse.json({ error: 'Invalid JSON' }, { status: 400 });
   }
 
-  let updates: FacebookOrganizeUpdateItem[] = Array.isArray(body.updates)
-    ? body.updates
+  const seriesUpdates: FacebookSeriesBatchUpdate[] = Array.isArray(
+    body.seriesUpdates,
+  )
+    ? body.seriesUpdates
     : [];
 
   if (
-    updates.length === 0 &&
+    seriesUpdates.length === 0 &&
     Array.isArray(body.videoIds) &&
     body.videoIds.length > 0
   ) {
-    updates = body.videoIds
-      .map((id) => (typeof id === 'string' ? id.trim() : ''))
-      .filter(Boolean)
-      .map((videoId) => ({
-        videoId,
-        category: body.category,
-        seriesName: body.seriesName,
-        thumbnailUrl: body.thumbnailUrl,
-        mergeWithYoutube: body.mergeWithYoutube,
-      }));
+    seriesUpdates.push({
+      videoIds: body.videoIds,
+      originalSeriesTitle: body.originalSeriesTitle,
+      seriesName: body.seriesName,
+      category: body.category,
+      channelTitle: body.channelTitle,
+      thumbnailUrl: body.thumbnailUrl,
+      mergeWithYoutube: body.mergeWithYoutube,
+    });
   }
-  if (updates.length === 0) {
+
+  const updates: FacebookOrganizeUpdateItem[] = Array.isArray(body.updates)
+    ? body.updates
+    : [];
+
+  if (updates.length === 0 && seriesUpdates.length === 0) {
     return NextResponse.json(
       { error: 'Không có thay đổi nào để lưu.' },
       { status: 400 },
@@ -371,30 +391,184 @@ export async function PATCH(request: Request) {
   let warning: string | null = null;
   let updatedCount = 0;
   let deletedCount = 0;
+  const upsertedChannelByTitle = new Map<string, string>();
+  const updatedVideos: Array<{
+    video_id: string;
+    series_name: string | null;
+    detected_genre: string | null;
+    channel_id?: string | null;
+    episode_label?: string | null;
+    episode_number: number | null;
+  }> = [];
 
+  const resolveOrCreateFbChannel = async (
+    rawTitle: string | null | undefined,
+  ): Promise<string | null> => {
+    const cleanChannel = sanitizeFacebookAuthorName(rawTitle);
+    if (!cleanChannel) return null;
+    const cached = upsertedChannelByTitle.get(cleanChannel);
+    if (cached) return cached;
+    const slug = normalizeSeriesSlug(cleanChannel)
+      .replace(/\s+/g, '_')
+      .slice(0, 24);
+    const fbChannelId = slug
+      ? `fb_page_${slug}`
+      : `fb_import_${auth.userId!.slice(0, 8)}`;
+    await admin.from('channels').upsert(
+      {
+        channel_id: fbChannelId,
+        title: cleanChannel,
+        custom_url: slug ? `@${slug}` : '@facebook',
+        websub_status: 'pending',
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'channel_id' },
+    );
+    upsertedChannelByTitle.set(cleanChannel, fbChannelId);
+    return fbChannelId;
+  };
+
+  // A. Cập nhật ĐỒNG LOẠT cấp Bộ phim (1 lệnh UPDATE duy nhất cho 100% tập thuộc bộ phim)
+  for (const sUpdate of seriesUpdates) {
+    const requestedIds = Array.from(
+      new Set(
+        (sUpdate.videoIds ?? [])
+          .map((id) => (typeof id === 'string' ? id.trim() : ''))
+          .filter(Boolean),
+      ),
+    );
+    const origTitle = sUpdate.originalSeriesTitle?.trim() || '';
+
+    const matchedIds = new Set<string>();
+    if (requestedIds.length > 0) {
+      const { data: byIds } = await admin
+        .from('videos')
+        .select('video_id, source_platform, imported_by_user_id')
+        .in('video_id', requestedIds);
+      for (const row of byIds ?? []) {
+        const r = row as {
+          video_id: string;
+          source_platform?: string | null;
+          imported_by_user_id?: string | null;
+        };
+        const isFb =
+          r.source_platform === 'facebook' || r.video_id.startsWith('fb_');
+        const isOwner =
+          !r.imported_by_user_id || r.imported_by_user_id === auth.userId;
+        if (isFb && isOwner) matchedIds.add(r.video_id);
+      }
+    }
+
+    if (origTitle) {
+      const { data: bySeries } = await admin
+        .from('videos')
+        .select('video_id')
+        .eq('source_platform', 'facebook')
+        .eq('imported_by_user_id', auth.userId)
+        .eq('series_name', origTitle);
+      for (const row of bySeries ?? []) {
+        const r = row as { video_id: string };
+        if (r.video_id) matchedIds.add(r.video_id);
+      }
+    }
+
+    const bulkIds = Array.from(matchedIds);
+    if (bulkIds.length === 0) continue;
+
+    const rawPayload: Record<string, unknown> = {};
+    if (sUpdate.seriesName !== undefined) {
+      rawPayload.series_name = sUpdate.seriesName?.trim() || null;
+    }
+    if (sUpdate.category !== undefined) {
+      const cleanCat = sUpdate.category?.trim() || '';
+      rawPayload.detected_genre =
+        cleanCat && cleanCat.toLowerCase() !== 'chung' ? cleanCat : null;
+      rawPayload.is_manual_tag = Boolean(rawPayload.detected_genre);
+    }
+    if (sUpdate.channelTitle !== undefined) {
+      const fbChannelId = await resolveOrCreateFbChannel(sUpdate.channelTitle);
+      if (fbChannelId) rawPayload.channel_id = fbChannelId;
+    }
+    if (sUpdate.thumbnailUrl !== undefined && sUpdate.thumbnailUrl?.trim()) {
+      rawPayload.thumbnail_url = sUpdate.thumbnailUrl.trim();
+    }
+    if (typeof sUpdate.mergeWithYoutube === 'boolean') {
+      rawPayload.merge_with_youtube = sUpdate.mergeWithYoutube;
+    }
+
+    if (Object.keys(rawPayload).length === 0) continue;
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const cleanPayload: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(rawPayload)) {
+        if (!droppedCols.has(k)) cleanPayload[k] = v;
+      }
+      if (Object.keys(cleanPayload).length === 0) break;
+
+      const selectCols = [
+        'video_id',
+        'series_name',
+        'detected_genre',
+        'channel_id',
+        'episode_number',
+      ]
+        .concat(droppedCols.has('episode_label') ? [] : ['episode_label'])
+        .join(', ');
+
+      const res = await admin
+        .from('videos')
+        .update(cleanPayload as never)
+        .in('video_id', bulkIds)
+        .select(selectCols);
+
+      if (!res.error) {
+        const rows = (res.data ?? []) as unknown as typeof updatedVideos;
+        updatedCount += rows.length || bulkIds.length;
+        updatedVideos.push(...rows);
+        break;
+      }
+
+      const colMatch =
+        res.error.message.match(
+          /column\s+(?:[a-zA-Z0-9_]+\.)?([a-zA-Z0-9_]+)\s+does\s+not\s+exist/i,
+        ) ||
+        res.error.message.match(
+          /Could not find the\s+['"]([a-zA-Z0-9_]+)['"]\s+column/i,
+        );
+      if (colMatch?.[1] && !droppedCols.has(colMatch[1])) {
+        droppedCols.add(colMatch[1]);
+        warning = `Một số cột mở rộng (${colMatch[1]}) chưa tồn tại trên Supabase.`;
+        continue;
+      }
+      break;
+    }
+  }
+
+  // B. Cập nhật/xóa chi tiết từng tập (chạy song song 10 tập/lô)
   const targetIds = updates
     .map((u) => u.videoId?.trim())
     .filter((id): id is string => Boolean(id));
 
-  // Xác minh chỉ cho phép chỉnh sửa video nguồn Facebook thuộc user hiện tại
-  const { data: existingRows } = await admin
-    .from('videos')
-    .select('video_id, source_platform, imported_by_user_id')
-    .in('video_id', targetIds);
-
   const allowedIds = new Set<string>();
-  for (const row of existingRows ?? []) {
-    const r = row as {
-      video_id: string;
-      source_platform?: string | null;
-      imported_by_user_id?: string | null;
-    };
-    const isFb =
-      r.source_platform === 'facebook' || r.video_id.startsWith('fb_');
-    const isOwner =
-      !r.imported_by_user_id || r.imported_by_user_id === auth.userId;
-    if (isFb && isOwner) {
-      allowedIds.add(r.video_id);
+  if (targetIds.length > 0) {
+    const { data: existingRows } = await admin
+      .from('videos')
+      .select('video_id, source_platform, imported_by_user_id')
+      .in('video_id', targetIds);
+
+    for (const row of existingRows ?? []) {
+      const r = row as {
+        video_id: string;
+        source_platform?: string | null;
+        imported_by_user_id?: string | null;
+      };
+      const isFb =
+        r.source_platform === 'facebook' || r.video_id.startsWith('fb_');
+      const isOwner =
+        !r.imported_by_user_id || r.imported_by_user_id === auth.userId;
+      if (isFb && isOwner) {
+        allowedIds.add(r.video_id);
+      }
     }
   }
 
@@ -423,131 +597,106 @@ export async function PATCH(request: Request) {
     (u) => !u.delete && allowedIds.has(u.videoId),
   );
 
-  const updatedVideos: Array<{
-    video_id: string;
-    series_name: string | null;
-    detected_genre: string | null;
-    episode_label?: string | null;
-    episode_number: number | null;
-  }> = [];
-
-  const upsertedChannelByTitle = new Map<string, string>();
-
-  for (const item of editItems) {
-    const rawPayload: Record<string, unknown> = {};
-    if (typeof item.title === 'string' && item.title.trim()) {
-      rawPayload.title = item.title.trim();
-    }
-    if (item.channelTitle !== undefined) {
-      const cleanChannel = sanitizeFacebookAuthorName(item.channelTitle);
-      if (cleanChannel) {
-        let fbChannelId = upsertedChannelByTitle.get(cleanChannel);
-        if (!fbChannelId) {
-          const slug = normalizeSeriesSlug(cleanChannel)
-            .replace(/\s+/g, '_')
-            .slice(0, 24);
-          fbChannelId = slug
-            ? `fb_page_${slug}`
-            : `fb_import_${auth.userId.slice(0, 8)}`;
-          await admin.from('channels').upsert(
-            {
-              channel_id: fbChannelId,
-              title: cleanChannel,
-              custom_url: slug ? `@${slug}` : '@facebook',
-              websub_status: 'pending',
-              updated_at: new Date().toISOString(),
-            },
-            { onConflict: 'channel_id' },
-          );
-          upsertedChannelByTitle.set(cleanChannel, fbChannelId);
+  const EP_BATCH = 10;
+  for (let start = 0; start < editItems.length; start += EP_BATCH) {
+    const chunk = editItems.slice(start, start + EP_BATCH);
+    await Promise.all(
+      chunk.map(async (item) => {
+        const rawPayload: Record<string, unknown> = {};
+        if (typeof item.title === 'string' && item.title.trim()) {
+          rawPayload.title = item.title.trim();
         }
-        rawPayload.channel_id = fbChannelId;
-      }
-    }
-    if (item.seriesName !== undefined) {
-      rawPayload.series_name = item.seriesName?.trim() || null;
-    }
-    if (item.episodeNumber !== undefined) {
-      rawPayload.episode_number =
-        typeof item.episodeNumber === 'number' &&
-        Number.isFinite(item.episodeNumber) &&
-        item.episodeNumber > 0
-          ? Math.floor(item.episodeNumber)
-          : null;
-      rawPayload.video_type =
-        rawPayload.episode_number !== null || rawPayload.series_name
-          ? 'episode'
-          : 'full_movie';
-    }
-    if (item.episodeLabel !== undefined) {
-      rawPayload.episode_label = item.episodeLabel?.trim() || null;
-    }
-    if (item.playlistPosition !== undefined) {
-      rawPayload.playlist_position =
-        typeof item.playlistPosition === 'number' &&
-        Number.isFinite(item.playlistPosition)
-          ? Math.floor(item.playlistPosition)
-          : null;
-    }
-    if (item.category !== undefined) {
-      const cleanCat = item.category?.trim() || '';
-      rawPayload.detected_genre =
-        cleanCat && cleanCat.toLowerCase() !== 'chung' ? cleanCat : null;
-      rawPayload.is_manual_tag = Boolean(rawPayload.detected_genre);
-    }
-    if (item.thumbnailUrl !== undefined) {
-      rawPayload.thumbnail_url = item.thumbnailUrl?.trim() || null;
-    }
-    if (typeof item.mergeWithYoutube === 'boolean') {
-      rawPayload.merge_with_youtube = item.mergeWithYoutube;
-    }
+        if (item.channelTitle !== undefined) {
+          const fbChannelId = await resolveOrCreateFbChannel(item.channelTitle);
+          if (fbChannelId) rawPayload.channel_id = fbChannelId;
+        }
+        if (item.seriesName !== undefined) {
+          rawPayload.series_name = item.seriesName?.trim() || null;
+        }
+        if (item.episodeNumber !== undefined) {
+          rawPayload.episode_number =
+            typeof item.episodeNumber === 'number' &&
+            Number.isFinite(item.episodeNumber) &&
+            item.episodeNumber > 0
+              ? Math.floor(item.episodeNumber)
+              : null;
+          rawPayload.video_type =
+            rawPayload.episode_number !== null || rawPayload.series_name
+              ? 'episode'
+              : 'full_movie';
+        }
+        if (item.episodeLabel !== undefined) {
+          rawPayload.episode_label = item.episodeLabel?.trim() || null;
+        }
+        if (item.playlistPosition !== undefined) {
+          rawPayload.playlist_position =
+            typeof item.playlistPosition === 'number' &&
+            Number.isFinite(item.playlistPosition)
+              ? Math.floor(item.playlistPosition)
+              : null;
+        }
+        if (item.category !== undefined) {
+          const cleanCat = item.category?.trim() || '';
+          rawPayload.detected_genre =
+            cleanCat && cleanCat.toLowerCase() !== 'chung' ? cleanCat : null;
+          rawPayload.is_manual_tag = Boolean(rawPayload.detected_genre);
+        }
+        if (item.thumbnailUrl !== undefined) {
+          rawPayload.thumbnail_url = item.thumbnailUrl?.trim() || null;
+        }
+        if (typeof item.mergeWithYoutube === 'boolean') {
+          rawPayload.merge_with_youtube = item.mergeWithYoutube;
+        }
 
-    if (Object.keys(rawPayload).length === 0) continue;
+        if (Object.keys(rawPayload).length === 0) return;
 
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      const cleanPayload: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(rawPayload)) {
-        if (!droppedCols.has(k)) cleanPayload[k] = v;
-      }
-      if (Object.keys(cleanPayload).length === 0) break;
+        for (let attempt = 0; attempt < 5; attempt += 1) {
+          const cleanPayload: Record<string, unknown> = {};
+          for (const [k, v] of Object.entries(rawPayload)) {
+            if (!droppedCols.has(k)) cleanPayload[k] = v;
+          }
+          if (Object.keys(cleanPayload).length === 0) break;
 
-      const selectCols = [
-        'video_id',
-        'series_name',
-        'detected_genre',
-        'episode_number',
-      ]
-        .concat(droppedCols.has('episode_label') ? [] : ['episode_label'])
-        .join(', ');
+          const selectCols = [
+            'video_id',
+            'series_name',
+            'detected_genre',
+            'channel_id',
+            'episode_number',
+          ]
+            .concat(droppedCols.has('episode_label') ? [] : ['episode_label'])
+            .join(', ');
 
-      const res = await admin
-        .from('videos')
-        .update(cleanPayload as never)
-        .eq('video_id', item.videoId)
-        .select(selectCols);
+          const res = await admin
+            .from('videos')
+            .update(cleanPayload as never)
+            .eq('video_id', item.videoId)
+            .select(selectCols);
 
-      if (!res.error) {
-        updatedCount += 1;
-        const rows = (res.data ?? []) as unknown as typeof updatedVideos;
-        updatedVideos.push(...rows);
-        break;
-      }
+          if (!res.error) {
+            updatedCount += 1;
+            const rows = (res.data ?? []) as unknown as typeof updatedVideos;
+            updatedVideos.push(...rows);
+            break;
+          }
 
-      const colMatch =
-        res.error.message.match(
-          /column\s+(?:[a-zA-Z0-9_]+\.)?([a-zA-Z0-9_]+)\s+does\s+not\s+exist/i,
-        ) ||
-        res.error.message.match(
-          /Could not find the\s+['"]([a-zA-Z0-9_]+)['"]\s+column/i,
-        );
+          const colMatch =
+            res.error.message.match(
+              /column\s+(?:[a-zA-Z0-9_]+\.)?([a-zA-Z0-9_]+)\s+does\s+not\s+exist/i,
+            ) ||
+            res.error.message.match(
+              /Could not find the\s+['"]([a-zA-Z0-9_]+)['"]\s+column/i,
+            );
 
-      if (colMatch?.[1] && !droppedCols.has(colMatch[1])) {
-        droppedCols.add(colMatch[1]);
-        warning = `Một số cột mở rộng (${colMatch[1]}) chưa tồn tại trên Supabase. Hãy chạy lệnh SQL ALTER TABLE videos để lưu đầy đủ.`;
-        continue;
-      }
-      break;
-    }
+          if (colMatch?.[1] && !droppedCols.has(colMatch[1])) {
+            droppedCols.add(colMatch[1]);
+            warning = `Một số cột mở rộng (${colMatch[1]}) chưa tồn tại trên Supabase. Hãy chạy lệnh SQL ALTER TABLE videos để lưu đầy đủ.`;
+            continue;
+          }
+          break;
+        }
+      }),
+    );
   }
 
   return NextResponse.json({

@@ -839,10 +839,17 @@ export function groupVideosIntoSeries(
       seriesName: video.series_name,
     });
 
+    const isFacebook =
+      video.source_platform === 'facebook' || video.video_id.startsWith('fb_');
+
     const matchedPlaylistSeriesKey = !info.isStandalone
       ? playlistKeyByChannelSlug.get(info.seriesKey)
       : undefined;
-    const targetSeriesKey = matchedPlaylistSeriesKey ?? info.seriesKey;
+    // Với phim Facebook: khóa gom nhóm DUY NHẤT là normalized_series_title (`fb::${seriesSlug}`),
+    // TUYỆT ĐỐI không ghép channel_id hay category để tránh tách đôi 1 bộ thành 2 thẻ.
+    const targetSeriesKey = isFacebook
+      ? `fb::${info.seriesSlug}`
+      : (matchedPlaylistSeriesKey ?? info.seriesKey);
 
     const epItem = buildEpisodeItem(video);
 
@@ -1000,23 +1007,44 @@ export function groupVideosIntoSeries(
       }
     }
 
+    const isJunkSeriesChannel = (name: string | null | undefined) => {
+      const s = (name ?? '').trim();
+      return (
+        !s ||
+        /^(?:\(\d+\)\s*)?facebook(?:\s*video|\s*imports?)?$/i.test(s) ||
+        /^(?:đoạn\s*chat|watch|reels?)$/i.test(s)
+      );
+    };
+
+    const bestChannelEp =
+      (!isJunkSeriesChannel(latestEpisode.video.channel_title)
+        ? latestEpisode
+        : sortedDesc.find(
+            (ep) => !isJunkSeriesChannel(ep.video.channel_title),
+          )) ?? latestEpisode;
+
+    const bestGenreCounts = new Map<string, number>();
+    for (const ep of sortedDesc) {
+      const g = (ep.video.detected_genre ?? '').trim();
+      if (g && g.toLowerCase() !== 'chung') {
+        bestGenreCounts.set(g, (bestGenreCounts.get(g) ?? 0) + 1);
+      }
+    }
+    let resolvedSeriesGenre = latestEpisode.video.detected_genre;
+    if (bestGenreCounts.size > 0) {
+      resolvedSeriesGenre =
+        Array.from(bestGenreCounts.entries()).sort((a, b) => b[1] - a[1])[0]?.[0] ??
+        resolvedSeriesGenre;
+    }
+
     groups.push({
       seriesKey,
       youtubePlaylistId: bucket.youtubePlaylistId,
       seriesTitle: displayTitle,
-      channelId: bucket.channelId,
-      channelTitle: bucket.channelTitle,
-      detectedGenre: resolvePrimaryGenre(
-        (latestEpisode.video.detected_genre &&
-        latestEpisode.video.detected_genre.toLowerCase() !== 'chung'
-          ? latestEpisode.video.detected_genre
-          : sortedDesc.find(
-              (ep) =>
-                ep.video.detected_genre &&
-                ep.video.detected_genre.trim() !== '' &&
-                ep.video.detected_genre.toLowerCase() !== 'chung',
-            )?.video.detected_genre) ?? latestEpisode.video.detected_genre,
-      ),
+      channelId: bestChannelEp.video.channel_id || bucket.channelId,
+      channelTitle:
+        bestChannelEp.video.channel_title || bucket.channelTitle,
+      detectedGenre: resolvePrimaryGenre(resolvedSeriesGenre),
       coverThumbnailUrl:
         latestEpisode.video.thumbnail_url ||
         sortedDesc.find((ep) => Boolean(ep.video.thumbnail_url))?.video

@@ -425,12 +425,60 @@ export function FacebookSeriesOrganizer({
     toast.success(`Đã lưu cấu trúc bộ & tập (${updates.length} mục)!`);
     onClose();
 
-    // 2. Gửi PATCH lưu ngầm xuống Supabase
+    // 2. Gom cập nhật cấp Bộ phim (1 lệnh UPDATE duy nhất cho 100% tập của bộ phim) + cập nhật chi tiết tập thay đổi
+    const initialById = new Map(facebookVideos.map((v) => [v.video_id, v]));
+    const bySeriesMap = new Map<
+      string,
+      {
+        videoIds: string[];
+        originalSeriesTitle: string | null;
+        seriesName: string | null;
+        category: string | null;
+        channelTitle: string | null;
+        thumbnailUrl: string | null;
+        mergeWithYoutube: boolean;
+      }
+    >();
+
+    for (const u of updates) {
+      const key = u.seriesName || UNGROUPED_SERIES_KEY;
+      const orig = initialById.get(u.videoId);
+      const existing = bySeriesMap.get(key);
+      if (!existing) {
+        bySeriesMap.set(key, {
+          videoIds: [u.videoId],
+          originalSeriesTitle: orig?.series_name?.trim() || u.seriesName,
+          seriesName: u.seriesName,
+          category: u.category,
+          channelTitle: u.channelTitle,
+          thumbnailUrl: u.thumbnailUrl,
+          mergeWithYoutube: u.mergeWithYoutube,
+        });
+      } else {
+        existing.videoIds.push(u.videoId);
+      }
+    }
+
+    const seriesUpdates = Array.from(bySeriesMap.values());
+    const episodeDiffUpdates = updates.filter((u) => {
+      const orig = initialById.get(u.videoId);
+      if (!orig) return true;
+      return (
+        (orig.episode_number ?? null) !== (u.episodeNumber ?? null) ||
+        (orig.episode_label?.trim() || null) !== (u.episodeLabel ?? null) ||
+        (orig.playlist_position ?? null) !== u.playlistPosition
+      );
+    });
+
+    // Gửi PATCH lưu ngầm xuống Supabase (1 lệnh bulk UPDATE cho 100% tập mỗi bộ!)
     try {
       const res = await fetch('/api/videos/facebook-organize', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ updates }),
+        body: JSON.stringify({
+          seriesUpdates,
+          updates: episodeDiffUpdates,
+        }),
       });
 
       const payload = (await res.json().catch(() => ({}))) as {

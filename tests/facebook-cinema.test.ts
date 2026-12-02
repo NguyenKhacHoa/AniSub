@@ -590,4 +590,149 @@ describe('AniSub Facebook Cinema — Automated Test Suite', () => {
       );
     });
   });
+
+  // =========================================================================
+  // 7. Test Cập nhật 36/36 tập đồng loạt & Gom nhóm chỉ theo normalized_series_title
+  // =========================================================================
+  describe('7. Bộ phim 36 tập: Cập nhật đồng loạt 100% tập & Không bao giờ tách đôi theo channel/category', () => {
+    it('gom 36 tập cùng series_title về đúng 1 thẻ dù tập lẻ khác channel_title ("(3) Facebook") hay category ("Chung")', () => {
+      const episodes36: CinemaVideoItem[] = Array.from({ length: 36 }, (_, i) => {
+        const epNum = i + 1;
+        const isUpdated = epNum <= 8;
+        return {
+          video_id: `fb_36_${epNum}`,
+          channel_id: isUpdated ? 'fb_page_me_lac_review' : 'fb_page_3_facebook',
+          channel_title: isUpdated ? 'Mễ Lạc Review' : '(3) Facebook',
+          title: `Thái Huyền Thai Châu Truyện — Mùa ${epNum}`,
+          description: null,
+          thumbnail_url: 'https://scontent.xx.fbcdn.net/thai-huyen.jpg',
+          published_at: new Date(2026, 0, epNum).toISOString(),
+          duration_seconds: 0,
+          is_short: false,
+          video_type: 'episode',
+          detected_genre: isUpdated ? 'Phim AI' : '',
+          series_name: 'Thái Huyền Thai Châu Truyện',
+          episode_number: epNum,
+          episode_label: `Mùa ${epNum}`,
+          youtube_playlist_id: null,
+          playlist_position: epNum,
+          ai_summary: null,
+          is_manual_tag: isUpdated,
+          source_platform: 'facebook',
+          external_url: `https://www.facebook.com/reel/${1000 + epNum}`,
+          imported_by_user_id: 'user-1',
+          merge_with_youtube: false,
+          progress_seconds: 0,
+          is_completed: false,
+          last_watched_at: null,
+          created_at: new Date(2026, 0, epNum).toISOString(),
+        };
+      });
+
+      const groups = groupVideosIntoSeries(episodes36);
+      expect(groups).toHaveLength(1);
+      expect(groups[0].totalEpisodes).toBe(36);
+      expect(groups[0].seriesTitle).toBe('Thái Huyền Thai Châu Truyện');
+      expect(groups[0].channelTitle).toBe('Mễ Lạc Review');
+      expect(groups[0].detectedGenre).toBe('Phim AI');
+    });
+
+    it('PATCH /api/videos/facebook-organize với seriesUpdates cập nhật 36/36 tập trong 1 lệnh UPDATE duy nhất', async () => {
+      mockVerifyWhitelistedUser.mockResolvedValue({
+        allowed: true,
+        userId: 'user-1',
+      });
+
+      const all36Ids = Array.from({ length: 36 }, (_, i) => `fb_36_${i + 1}`);
+      let bulkUpdateCalls = 0;
+
+      mockFrom.mockImplementation((table: string) => {
+        if (table === 'channels') {
+          return {
+            upsert: () => Promise.resolve({ error: null }),
+          };
+        }
+        return {
+          select: () => ({
+            in: () =>
+              Promise.resolve({
+                data: all36Ids.map((id) => ({
+                  video_id: id,
+                  source_platform: 'facebook',
+                  imported_by_user_id: 'user-1',
+                })),
+                error: null,
+              }),
+            eq: () => ({
+              eq: () => ({
+                eq: () =>
+                  Promise.resolve({
+                    data: all36Ids.map((id) => ({ video_id: id })),
+                    error: null,
+                  }),
+              }),
+            }),
+          }),
+          update: (payload: Record<string, unknown>) => ({
+            in: (_col: string, ids: string[]) => ({
+              select: () => {
+                bulkUpdateCalls += 1;
+                return Promise.resolve({
+                  data: ids.map((id) => ({
+                    video_id: id,
+                    series_name: payload.series_name,
+                    detected_genre: payload.detected_genre,
+                    channel_id: payload.channel_id,
+                    episode_number: 1,
+                  })),
+                  error: null,
+                });
+              },
+            }),
+          }),
+        };
+      });
+
+      const { PATCH } = await import('@/app/api/videos/facebook-organize/route');
+      const req = new Request('http://localhost/api/videos/facebook-organize', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          seriesUpdates: [
+            {
+              videoIds: all36Ids,
+              originalSeriesTitle: 'Thái Huyền Thai Châu Truyện',
+              seriesName: 'Thái Huyền Thai Châu Truyện',
+              category: 'Phim AI',
+              channelTitle: 'Mễ Lạc Review',
+            },
+          ],
+          updates: [],
+        }),
+      });
+
+      const res = await PATCH(req);
+      expect(res.status).toBe(200);
+      const data = (await res.json()) as {
+        ok: boolean;
+        updatedCount: number;
+        updatedVideos: Array<{
+          video_id: string;
+          detected_genre: string;
+          channel_id: string;
+        }>;
+      };
+      expect(data.ok).toBe(true);
+      expect(bulkUpdateCalls).toBe(1);
+      expect(data.updatedCount).toBe(36);
+      expect(data.updatedVideos).toHaveLength(36);
+      expect(
+        data.updatedVideos.every(
+          (v) =>
+            v.detected_genre === 'Phim AI' &&
+            v.channel_id === 'fb_page_me_lac_review',
+        ),
+      ).toBe(true);
+    });
+  });
 });
