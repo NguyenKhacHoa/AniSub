@@ -306,10 +306,11 @@ export function cleanSeriesTitleFromMetadata(rawTitle: string): string {
     .replace(/\s{2,}/g, ' ')
     .trim();
 
-  // Nếu còn phụ đề mô tả phía sau dấu ":" / "-" / "–" / "—" / "|" mà tên chính phía trước đã dài >= 15 ký tự -> cắt lấy tên chính
-  const colonOrPipeSplit = cleaned.split(/\s*[:|]\s+/);
-  if (colonOrPipeSplit.length >= 2 && colonOrPipeSplit[0].trim().length >= 15) {
-    cleaned = colonOrPipeSplit[0].trim();
+  // Nếu còn phụ đề mô tả phía sau dấu "|" mà tên chính phía trước đã dài >= 15 ký tự -> cắt lấy tên chính
+  // (Giữ nguyên dấu ":" vì rất nhiều tên phim chứa dấu hai chấm như "Tụ Bảo Tiên Bồn: Tạp Linh Căn...")
+  const pipeSplit = cleaned.split(/\s*\|\s+/);
+  if (pipeSplit.length >= 2 && pipeSplit[0].trim().length >= 15) {
+    cleaned = pipeSplit[0].trim();
   }
 
   const dashSplit = cleaned.split(/\s+[-–—]\s+/);

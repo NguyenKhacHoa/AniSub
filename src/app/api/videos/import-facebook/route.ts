@@ -15,13 +15,21 @@ import {
   type SeriesCoverageReport,
 } from '@/lib/series-parser';
 import {
+  GENERIC_FB_HEADERS,
+  extractRealSeriesTitle,
   fetchFacebookOpenGraphMetadata,
+  isGenericFbHeader,
   parseFacebookItemByRegex,
   refineFacebookBatchWithGemini,
   stripLeadingFbMetrics,
 } from '@/lib/facebook/metadata';
 
-export { stripLeadingFbMetrics };
+export {
+  GENERIC_FB_HEADERS,
+  extractRealSeriesTitle,
+  isGenericFbHeader,
+  stripLeadingFbMetrics,
+};
 import { loadWorkspaceDataForUser } from '@/lib/workspace/loader';
 
 export const dynamic = 'force-dynamic';
@@ -154,8 +162,12 @@ export function parseFacebookDurationSeconds(
 }
 
 /**
- * Chuẩn hóa URL video Facebook (hỗ trợ /videos/, /watch/, /reel/, /posts/, /share/v/, /share/r/, fb.watch)
- * và sinh video_id duy nhất ổn định.
+ * Chuẩn hóa 100% các định dạng URL video/reel/share Facebook:
+ * - Tự giải mã redirect `l.facebook.com/l.php?u=...` / `lm.facebook.com/l.php?u=...`
+ * - Hỗ trợ: `facebook.com/watch/?v=`, `fb.com/watch?v=`, `/video.php?v=`, `/reel/<id>`, `/reels/<id>`,
+ *   `/<page>/videos/<id>`, `/share/v/<token>`, `/share/r/<token>`, `/share/p/<token>`, `fb.watch/<token>`, `/posts/<token>`
+ * - Xóa sạch query tracking (`mibextid`, `rdid`, `ref`, `__cft__`, `__tn__`...) nhưng giữ tham số định danh (`v`, `story_fbid`, `id`)
+ * - Chốt chặn chống trùng ID: fallback sang `fb_hash_<sha256_16>` (tuyệt đối không trả về ID rỗng/mặc định).
  */
 export function normalizeFacebookVideoUrl(rawUrl: string): {
   canonicalUrl: string;
@@ -173,32 +185,67 @@ export function normalizeFacebookVideoUrl(rawUrl: string): {
     return null;
   }
 
+  // Tự động giải mã link redirect trung gian của Facebook: l.facebook.com/l.php?u=...
+  for (let depth = 0; depth < 2; depth += 1) {
+    const h = parsed.hostname.toLowerCase();
+    if (
+      (h === 'l.facebook.com' || h === 'lm.facebook.com') &&
+      parsed.pathname.toLowerCase().startsWith('/l.php')
+    ) {
+      const inner = parsed.searchParams.get('u')?.trim();
+      if (!inner) break;
+      try {
+        parsed = new URL(inner);
+      } catch {
+        return null;
+      }
+    } else {
+      break;
+    }
+  }
+
   const host = parsed.hostname.toLowerCase();
   const isFacebookDomain =
     host === 'facebook.com' ||
     host.endsWith('.facebook.com') ||
+    host === 'fb.com' ||
+    host.endsWith('.fb.com') ||
     host === 'fb.watch' ||
     host.endsWith('.fb.watch');
   if (!isFacebookDomain) return null;
 
   const path = parsed.pathname;
   const watchV = parsed.searchParams.get('v')?.trim();
+  const storyFbid = parsed.searchParams.get('story_fbid')?.trim();
+  const pageIdParam = parsed.searchParams.get('id')?.trim();
 
   const numericVideoMatch =
-    path.match(/\/videos\/(?:[^/]+\/)?(\d{5,25})/i) ||
-    path.match(/\/reel\/(\d{5,25})/i) ||
-    path.match(/\/stories\/[^/]+\/(\d{5,25})/i);
+    path.match(/\/videos\/(?:[^/]+\/)*?(?:vb\.\d+\/)?(\d{5,25})(?:\/|$)/i) ||
+    path.match(/\/reels?\/(\d{5,25})(?:\/|$)/i) ||
+    path.match(/\/stories\/[^/]+\/(\d{5,25})(?:\/|$)/i);
 
-  const nonNumericMatch =
-    path.match(/\/posts\/([a-zA-Z0-9._-]+)/i) ||
-    path.match(/\/share\/[vr]\/([a-zA-Z0-9._-]+)/i);
+  const shareMatch = path.match(/\/share\/([vrp])\/([a-zA-Z0-9._-]+)(?:\/|$)/i);
+  const postsMatch = path.match(/\/posts\/([a-zA-Z0-9._-]+)(?:\/|$)/i);
 
-  const isWatchPath = /\/watch\/?/i.test(path) && Boolean(watchV);
+  const isWatchPath =
+    (/\/watch\/?$/i.test(path) || /\/video\.php$/i.test(path)) &&
+    Boolean(watchV);
+  const isPermalinkPath = /\/permalink\.php$/i.test(path) && Boolean(storyFbid);
   const isFbWatch = host === 'fb.watch' && path.replace(/\//g, '').length >= 4;
 
-  if (!numericVideoMatch && !nonNumericMatch && !isWatchPath && !isFbWatch) {
+  if (
+    !numericVideoMatch &&
+    !shareMatch &&
+    !postsMatch &&
+    !isWatchPath &&
+    !isPermalinkPath &&
+    !isFbWatch
+  ) {
     return null;
   }
+
+  const makeHashId = (seed: string) =>
+    `fb_hash_${crypto.createHash('sha256').update(seed).digest('hex').slice(0, 16)}`;
 
   let canonicalUrl: string;
   let videoId: string;
@@ -206,9 +253,7 @@ export function normalizeFacebookVideoUrl(rawUrl: string): {
   if (isWatchPath && watchV) {
     const cleanV = watchV.replace(/[^a-zA-Z0-9_-]/g, '');
     canonicalUrl = `https://www.facebook.com/watch/?v=${encodeURIComponent(watchV)}`;
-    videoId = cleanV
-      ? `fb_${cleanV}`
-      : `fb_${crypto.createHash('sha1').update(`watch_${watchV}`).digest('hex').slice(0, 14)}`;
+    videoId = cleanV ? `fb_${cleanV}` : makeHashId(canonicalUrl);
   } else if (numericVideoMatch?.[1]) {
     const cleanPath = path.replace(/\/+$/, '');
     canonicalUrl = `https://www.facebook.com${cleanPath}`;
@@ -218,17 +263,35 @@ export function normalizeFacebookVideoUrl(rawUrl: string): {
     canonicalUrl = `https://fb.watch/${slug}/`;
     const safeSlug = slug.replace(/[^a-zA-Z0-9_-]/g, '');
     videoId =
-      safeSlug.length >= 4 && safeSlug.length <= 28
+      safeSlug.length >= 4 && safeSlug.length <= 32
         ? `fb_w_${safeSlug}`
-        : `fb_${crypto.createHash('sha1').update(`fbwatch_${slug}`).digest('hex').slice(0, 14)}`;
+        : makeHashId(canonicalUrl);
+  } else if (shareMatch) {
+    const shareType = shareMatch[1].toLowerCase();
+    const token = shareMatch[2];
+    canonicalUrl = `https://www.facebook.com/share/${shareType}/${token}`;
+    const safeToken = token.replace(/[^a-zA-Z0-9_-]/g, '');
+    videoId =
+      safeToken.length >= 4 && safeToken.length <= 40
+        ? `fb_s${shareType}_${safeToken}`
+        : makeHashId(canonicalUrl);
+  } else if (isPermalinkPath && storyFbid) {
+    const qs = new URLSearchParams({ story_fbid: storyFbid });
+    if (pageIdParam) qs.set('id', pageIdParam);
+    canonicalUrl = `https://www.facebook.com/permalink.php?${qs.toString()}`;
+    const cleanFbid = storyFbid.replace(/[^a-zA-Z0-9_-]/g, '');
+    videoId =
+      cleanFbid.length >= 4 && cleanFbid.length <= 32
+        ? `fb_${cleanFbid}`
+        : makeHashId(canonicalUrl);
   } else {
     const cleanPath = path.replace(/\/+$/, '');
     canonicalUrl = `https://www.facebook.com${cleanPath}`;
-    const rawSlug = (nonNumericMatch?.[1] ?? cleanPath).replace(/[^a-zA-Z0-9_-]/g, '');
+    const rawSlug = (postsMatch?.[1] ?? cleanPath).replace(/[^a-zA-Z0-9_-]/g, '');
     videoId =
-      rawSlug.length >= 4 && rawSlug.length <= 32
+      rawSlug.length >= 4 && rawSlug.length <= 36
         ? `fb_${rawSlug}`
-        : `fb_${crypto.createHash('sha1').update(cleanPath).digest('hex').slice(0, 14)}`;
+        : makeHashId(canonicalUrl);
   }
 
   return {
@@ -493,10 +556,19 @@ export async function POST(request: Request) {
     }
   >();
 
-  for (const item of rawItems.slice(0, 100)) {
-    const urlStr = typeof item?.url === 'string' ? item.url : '';
+  const invalidLinks: Array<{ url: string; reason: string }> = [];
+
+  for (const item of rawItems.slice(0, 150)) {
+    const urlStr = typeof item?.url === 'string' ? item.url.trim() : '';
+    if (!urlStr) continue;
     const normalized = normalizeFacebookVideoUrl(urlStr);
-    if (!normalized) continue;
+    if (!normalized) {
+      invalidLinks.push({
+        url: urlStr,
+        reason: 'Định dạng link Facebook không hợp lệ hoặc không phải link video',
+      });
+      continue;
+    }
     if (!deduped.has(normalized.videoId)) {
       deduped.set(normalized.videoId, {
         canonicalUrl: normalized.canonicalUrl,
@@ -523,7 +595,8 @@ export async function POST(request: Request) {
       NextResponse.json(
         {
           error:
-            'Không tìm thấy link video Facebook hợp lệ (/videos/, /watch/, /reel/, /posts/, /share/v/ hoặc fb.watch).',
+            'Không tìm thấy link video Facebook hợp lệ (/videos/, /watch/, /reel/, /reels/, /video.php, /share/v/, /share/r/, /share/p/, fb.com hoặc fb.watch).',
+          failedLinks: invalidLinks,
         },
         { status: 400 },
       ),
@@ -533,8 +606,8 @@ export async function POST(request: Request) {
   // 3. BẮT BUỘC tự động scan từng URL Facebook theo lô concurrency = 5 (kèm tự retry 1 lần)
   // để tránh Facebook rate-limit khi nhập hàng loạt 40+ link cùng lúc
   const itemsList = Array.from(deduped.values());
-  const totalSubmitted = itemsList.length;
-  const failedLinks: Array<{ url: string; reason: string }> = [];
+  const totalSubmitted = itemsList.length + invalidLinks.length;
+  const failedLinks: Array<{ url: string; reason: string }> = [...invalidLinks];
 
   type EnrichedFbItem = (typeof itemsList)[number] & {
     index: number;
@@ -685,8 +758,47 @@ export async function POST(request: Request) {
       )
     : new Map();
 
-  // Gom nhóm nhất quán theo normalized_series_title + So khớp tiền tố thông minh với bộ phim đã có trong DB & trong cùng lô
-  // TUYỆT ĐỐI không nhét bừa video rỗng tên vào một bộ phim khác
+  // Gom nhóm nhất quán theo normalized_series_title + Majority Vote trong cùng lô + So khớp tiền tố thông minh với bộ phim đã có trong DB
+  // TUYỆT ĐỐI không nhận tiêu đề chuyên mục ("Tình Báo Hàng Ngày"...) làm tên phim
+  const isPlaceholderOrGeneric = (t: string | undefined | null) =>
+    !t ||
+    t === 'Video Facebook chưa phân loại' ||
+    t === 'Phim Facebook (Chưa rõ tên)' ||
+    t === 'Bộ phim Facebook' ||
+    isGenericFbHeader(t);
+
+  // Tính Majority Vote trên các tiêu đề hợp lệ trong lô hiện tại (dùng để cứu các tập bị dính tiêu đề rác/rỗng cùng lô)
+  let batchMajorityTitle: string | null = null;
+  if (!optionalTargetSeries && enrichedItems.length >= 2) {
+    const counts = new Map<string, { display: string; count: number }>();
+    let validTotal = 0;
+    for (let idx = 0; idx < enrichedItems.length; idx += 1) {
+      const it = enrichedItems[idx];
+      const aiItem = aiParsedMap.get(it.index);
+      const rxItem = regexParsed[idx];
+      const cand =
+        (!isPlaceholderOrGeneric(aiItem?.seriesTitle) ? aiItem!.seriesTitle : '') ||
+        (!isPlaceholderOrGeneric(rxItem.seriesTitle) ? rxItem.seriesTitle : '');
+      if (!cand) continue;
+      const slug = normalizeSeriesSlug(cand);
+      if (!slug) continue;
+      validTotal += 1;
+      const prev = counts.get(slug);
+      if (prev) prev.count += 1;
+      else counts.set(slug, { display: cand, count: 1 });
+    }
+    const sortedVotes = Array.from(counts.values()).sort(
+      (a, b) => b.count - a.count || b.display.length - a.display.length,
+    );
+    if (
+      sortedVotes.length > 0 &&
+      sortedVotes[0].count >= 2 &&
+      sortedVotes[0].count >= validTotal * 0.5
+    ) {
+      batchMajorityTitle = sortedVotes[0].display;
+    }
+  }
+
   const canonicalSeriesBySlug = new Map<string, string>();
   const batchCanonicalTitles: string[] = [...existingSeriesTitles];
 
@@ -694,16 +806,11 @@ export async function POST(request: Request) {
     const aiItem = aiParsedMap.get(it.index);
     const rxItem = regexParsed[idx];
 
-    const isPlaceholder = (t: string | undefined | null) =>
-      !t ||
-      t === 'Video Facebook chưa phân loại' ||
-      t === 'Phim Facebook (Chưa rõ tên)' ||
-      t === 'Bộ phim Facebook';
-
     const rawCandidate =
       optionalTargetSeries ||
-      (!isPlaceholder(aiItem?.seriesTitle) ? aiItem!.seriesTitle : '') ||
-      (!isPlaceholder(rxItem.seriesTitle) ? rxItem.seriesTitle : '') ||
+      (!isPlaceholderOrGeneric(aiItem?.seriesTitle) ? aiItem!.seriesTitle : '') ||
+      (!isPlaceholderOrGeneric(rxItem.seriesTitle) ? rxItem.seriesTitle : '') ||
+      batchMajorityTitle ||
       'Video Facebook chưa phân loại';
 
     const cleanedCandidate =
@@ -1009,23 +1116,16 @@ export async function POST(request: Request) {
     seriesReports,
   };
 
-  // Tạo câu tóm tắt trực quan cho Smart Delta Sync
-  const firstEpLabel = sortedResolved[0]?.episodeLabel || `Tập 1`;
-  const lastEpLabel =
-    sortedResolved[sortedResolved.length - 1]?.episodeLabel ||
-    `Tập ${sortedResolved.length}`;
-  const summaryMessage =
-    skippedExistingCount > 0
-      ? `Đã bổ sung ${actuallySavedCount} tập mới (giữ nguyên ${skippedExistingCount} tập cũ đã có)${
-          uniqueSeriesNames.length === 1 ? ` vào bộ "${uniqueSeriesNames[0]}"` : ''
-        }.`
-      : uniqueSeriesNames.length === 1
-        ? `Đã lưu ${actuallySavedCount}/${totalSubmitted} video vào bộ "${uniqueSeriesNames[0]}"${
-            actuallySavedCount > 1
-              ? ` (${firstEpLabel} → ${lastEpLabel})`
-              : ''
-          }.`
-        : `Đã lưu ${actuallySavedCount}/${totalSubmitted} video thuộc ${uniqueSeriesNames.length} bộ phim (${uniqueSeriesNames.slice(0, 2).join(', ')}).`;
+  // Tạo câu tóm tắt trực quan rõ ràng: Đã quét X link -> Thêm mới Y tập, Bỏ qua Z tập đã có
+  const seriesSuffix =
+    uniqueSeriesNames.length === 1
+      ? ` vào bộ "${uniqueSeriesNames[0]}"`
+      : uniqueSeriesNames.length > 1
+        ? ` (${uniqueSeriesNames.length} bộ phim)`
+        : '';
+  const failedSuffix =
+    failedLinks.length > 0 ? ` • ${failedLinks.length} link lỗi` : '';
+  const summaryMessage = `Đã quét ${totalSubmitted} link → Thêm mới ${actuallySavedCount} tập, Bỏ qua ${skippedExistingCount} tập đã có${seriesSuffix}${failedSuffix}.`;
 
   const workspace = await loadWorkspaceDataForUser(resolvedUserId).catch(
     () => null,

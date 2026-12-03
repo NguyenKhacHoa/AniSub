@@ -26,6 +26,112 @@ export const FB_METRICS_PREFIX_REGEX =
   /^(?:[\d.,]+\s*(?:Tr|[KMB])?\s*(?:lượt xem|views?|cảm xúc|reactions?|lượt thích|likes?|bình luận|comments?|lượt chia sẻ|shares?)\s*[·•|–—,-]?\s*)+/i;
 
 /**
+ * Danh sách tiêu đề chuyên mục / nhãn chung của Fanpage Facebook tuyệt đối KHÔNG được lấy làm tên phim.
+ */
+export const GENERIC_FB_HEADERS = [
+  'tình báo hàng ngày',
+  'góc review',
+  'phim hay mỗi ngày',
+  'review phim',
+  'tóm tắt phim',
+  'tổng hợp',
+  'full bộ',
+  'vietsub',
+  'thuyết minh',
+] as const;
+
+const GENERIC_FB_HEADER_SET = new Set<string>(
+  GENERIC_FB_HEADERS.map((h) => h.normalize('NFC').toLowerCase()),
+);
+
+/**
+ * Kiểm tra 1 dòng văn bản có phải chỉ là tiêu đề chuyên mục chung của Fanpage không
+ * (không phân biệt hoa thường, sau khi cắt bỏ dấu `:`, `-`, `|`, ngoặc vuông/tròn, ký tự trang trí).
+ */
+export function isGenericFbHeader(raw: string | null | undefined): boolean {
+  if (!raw) return true;
+  const cleaned = raw
+    .normalize('NFC')
+    .replace(/[\[\]()【】<>「」『』]/g, ' ')
+    .replace(/^[\s:|–—\-•·.,!?#@★☆🔥⚡🎬📺]+|[\s:|–—\-•·.,!?#@★☆🔥⚡🎬📺]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+  if (!cleaned) return true;
+  return GENERIC_FB_HEADER_SET.has(cleaned);
+}
+
+/**
+ * Cắt bỏ tiền tố chuyên mục nếu nằm cùng 1 dòng với tên phim (vd: "Tình Báo Hàng Ngày | Thủ tiết ba năm...").
+ * Nếu dòng không bắt đầu bằng chuyên mục trong `GENERIC_FB_HEADERS` -> trả về nguyên vẹn 100%.
+ */
+function stripInlineGenericHeader(line: string): string {
+  const sepMatch = line.match(/^([^:|–—\-]+?)\s*[:|–—\-]\s*(.+)$/);
+  if (sepMatch) {
+    const left = sepMatch[1].trim();
+    const right = sepMatch[2].trim();
+    if (isGenericFbHeader(left) && right.length >= 2) {
+      return right;
+    }
+  }
+  return line;
+}
+
+/**
+ * Trích xuất TÊN PHIM THẬT từ caption / `og:description` / `og:title` / `userPrefix`:
+ * - Bỏ qua mọi dòng là thống kê tương tác (`166K lượt xem · 1,1K cảm xúc`) hoặc thuộc `GENERIC_FB_HEADERS`
+ *   (như `"Tình Báo Hàng Ngày"`, `"Góc Review"`, `"Phim Hay Mỗi Ngày"`...), lấy ngay dòng tiêu đề có nghĩa tiếp theo.
+ * - Bảo toàn 100% tên phim bình thường không dính chuyên mục/thống kê (vd: `"Thái Huyền Thai Châu Truyện"`,
+ *   `"Tụ Bảo Tiên Bồn: Tạp Linh Căn Mới Là BOSS Thật Sự"`).
+ */
+export function extractRealSeriesTitle(params: {
+  ogTitle?: string | null;
+  ogDescription?: string | null;
+  caption?: string | null;
+  userPrefix?: string | null;
+}): string {
+  const sources = [
+    params.caption,
+    params.ogDescription,
+    params.ogTitle,
+    params.userPrefix,
+  ];
+
+  const isOnlyMarkerOrUrl = (text: string): boolean => {
+    if (/^https?:\/\//i.test(text)) return true;
+    const stripped = text
+      .replace(/#[^\s#]+/g, ' ')
+      .replace(
+        /\b(?:mùa|mua|season|ss|phần|phan|tập|tap|ep|episode|chương|chuong)\s*\.?\s*\d{1,4}(?:\s*[-–—~&+]\s*\d{1,4})?/gi,
+        ' ',
+      )
+      .replace(/^[\s:|–—\-•·.,!?]+|[\s:|–—\-•·.,!?]+$/g, '')
+      .trim();
+    return stripped.length < 2;
+  };
+
+  for (const src of sources) {
+    if (!src) continue;
+    const lines = src.split(/\r?\n/);
+    for (const rawLine of lines) {
+      const trimmed = rawLine.trim();
+      if (!trimmed) continue;
+      const withoutMetrics = stripLeadingFbMetrics(trimmed);
+      if (!withoutMetrics) continue;
+      if (isGenericFbHeader(withoutMetrics)) continue;
+
+      const afterInline = stripInlineGenericHeader(withoutMetrics).trim();
+      if (!afterInline || isGenericFbHeader(afterInline)) continue;
+      if (isOnlyMarkerOrUrl(afterInline)) continue;
+
+      return afterInline;
+    }
+  }
+
+  return '';
+}
+
+/**
  * Lọc chính xác tiền tố thống kê Facebook ở đầu tiêu đề (nếu có).
  * - Nếu chuỗi không bắt đầu bằng cụm thống kê tương tác -> trả về NGUYÊN VẸN 100% không sửa 1 ký tự nào.
  * - Nếu có cụm thống kê ở đầu -> cắt bỏ phần thống kê + dấu phân cách (`|`, `-`, `·`) phía sau nó.
@@ -192,12 +298,15 @@ async function fetchFacebookOgOnce(
       }
     }
 
-    const firstDescLine = ogDescription
-      ? ogDescription.split(/\r?\n|\.\s/)[0]?.trim().slice(0, 160) || null
-      : null;
+    const realBestLine = extractRealSeriesTitle({
+      ogDescription,
+      ogTitle: titleFromOgTitle || ogTitle,
+    });
 
     const bestTitle =
-      (firstDescLine && firstDescLine.length >= 6 ? firstDescLine : null) ||
+      (realBestLine && realBestLine.length >= 4
+        ? realBestLine.slice(0, 160)
+        : null) ||
       titleFromOgTitle ||
       ogTitle ||
       null;
@@ -376,15 +485,25 @@ export function parseFacebookItemByRegex(params: {
       ? epFromPrefix
       : epFromOg ?? epFromPrefix;
 
-  // Ưu tiên tên phim gốc trích từ OG (`ogDescription` -> `ogTitle`) trước, rồi mới tới userPrefix fallback
-  const descFirstLine = cleanOgDesc
-    ? stripLeadingFbMetrics(cleanOgDesc.split(/\r?\n/)[0] ?? '')
-    : '';
+  // Ưu tiên tên phim thật bỏ qua các dòng tiêu đề chuyên mục ("Tình Báo Hàng Ngày", "Góc Review"...)
+  // và bỏ qua tiền tố thống kê lượt xem/cảm xúc
+  const realTitleLine = extractRealSeriesTitle({
+    ogDescription: params.ogDescription,
+    ogTitle: params.ogTitle,
+    userPrefix: params.userPrefix,
+  });
+
+  const cleanIfValid = (raw: string): string => {
+    if (!raw || isGenericFbHeader(raw)) return '';
+    const cleaned = cleanSeriesTitleFromMetadata(raw);
+    return cleaned && !isGenericFbHeader(cleaned) ? cleaned : '';
+  };
+
   const candidates = [
     params.fallbackSeriesTitle?.trim() || '',
-    descFirstLine ? cleanSeriesTitleFromMetadata(descFirstLine) : '',
-    cleanOgTitle ? cleanSeriesTitleFromMetadata(cleanOgTitle) : '',
-    cleanUserPrefix ? cleanSeriesTitleFromMetadata(cleanUserPrefix) : '',
+    cleanIfValid(realTitleLine),
+    cleanIfValid(cleanOgTitle),
+    cleanIfValid(cleanUserPrefix),
   ];
 
   const seriesTitle =

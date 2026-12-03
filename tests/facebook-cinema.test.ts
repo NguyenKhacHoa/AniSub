@@ -9,6 +9,8 @@ import {
   parseEpisodeInfo,
 } from '@/lib/series-parser';
 import {
+  extractRealSeriesTitle,
+  isGenericFbHeader,
   parseFacebookItemByRegex,
   stripLeadingFbMetrics,
 } from '@/lib/facebook/metadata';
@@ -206,6 +208,93 @@ describe('AniSub Facebook Cinema — Automated Test Suite', () => {
       });
       expect(metricsOnly.seriesTitle).toBe('Phim Facebook (Chưa rõ tên)');
       expect(metricsOnly.seriesTitle).not.toContain('lượt xem');
+    });
+
+    it('extractRealSeriesTitle: bỏ qua tiêu đề chuyên mục ("Tình Báo Hàng Ngày") lấy dòng tên phim thật, và bảo toàn 100% các bộ bình thường', () => {
+      // Nhận diện đúng các nhãn chuyên mục Fanpage
+      expect(isGenericFbHeader('Tình Báo Hàng Ngày')).toBe(true);
+      expect(isGenericFbHeader('Góc Review:')).toBe(true);
+      expect(isGenericFbHeader('Phim Hay Mỗi Ngày')).toBe(true);
+      expect(isGenericFbHeader('Thủ tiết ba năm, phu quân Nguyên Anh đã trở về')).toBe(false);
+
+      // Bỏ qua dòng đầu "Tình Báo Hàng Ngày" -> lấy ngay dòng tên phim thật
+      const captionWithGenericHeader =
+        'Tình Báo Hàng Ngày\nThủ tiết ba năm, phu quân Nguyên Anh đã trở về\nTập 1 - Vietsub';
+      expect(
+        extractRealSeriesTitle({ caption: captionWithGenericHeader }),
+      ).toBe('Thủ tiết ba năm, phu quân Nguyên Anh đã trở về');
+
+      const parsedGeneric = parseFacebookItemByRegex({
+        userPrefix: '',
+        ogTitle: 'Tình Báo Hàng Ngày',
+        ogDescription: captionWithGenericHeader,
+      });
+      expect(parsedGeneric.seriesTitle).toBe(
+        'Thủ tiết ba năm, phu quân Nguyên Anh đã trở về',
+      );
+      expect(parsedGeneric.episodeLabel).toBe('Tập 1');
+
+      // Bảo toàn 100% các tên phim bình thường (kể cả có dấu hai chấm ":")
+      const intact1 = 'Thái Huyền Thai Châu Truyện';
+      const intact2 = 'Tụ Bảo Tiên Bồn: Tạp Linh Căn Mới Là BOSS Thật Sự';
+      expect(extractRealSeriesTitle({ ogTitle: intact1 })).toBe(intact1);
+      expect(extractRealSeriesTitle({ ogTitle: intact2 })).toBe(intact2);
+      expect(
+        parseFacebookItemByRegex({
+          userPrefix: '',
+          ogTitle: intact1,
+          ogDescription: null,
+        }).seriesTitle,
+      ).toBe(intact1);
+      expect(
+        parseFacebookItemByRegex({
+          userPrefix: '',
+          ogTitle: intact2,
+          ogDescription: null,
+        }).seriesTitle,
+      ).toBe(intact2);
+    });
+
+    it('bắt đủ 100% 10 định dạng link Facebook (kể cả fb.com, /reels/, /video.php, /share/v|r|p/, fb.watch, l.facebook.com) với 10 videoId duy nhất không trùng lặp', () => {
+      const tenRawLinks = [
+        'https://www.facebook.com/watch/?v=100000000001&mibextid=abc&rdid=xyz',
+        'https://fb.com/watch?v=100000000002&ref=sharing',
+        'https://www.facebook.com/reel/200000000003/?s=single_unit&__cft__[0]=abc',
+        'https://www.facebook.com/reels/200000000004/?mibextid=123',
+        'https://www.facebook.com/melacreview/videos/300000000005/?__tn__=k',
+        'https://www.facebook.com/video.php?v=400000000006&ref=embed',
+        'https://www.facebook.com/share/v/1AbCdEfGh7/?mibextid=wwXIfr',
+        'https://www.facebook.com/share/r/1XyZwVuTs8/?mibextid=wwXIfr',
+        'https://fb.watch/kLmNoPqR9/?mibextid=v7YzmG',
+        'https://l.facebook.com/l.php?u=https%3A%2F%2Fwww.facebook.com%2Fshare%2Fp%2F1PqRsTuVw10%2F%3Fmibextid%3Dabc&h=AT0xyz',
+      ];
+
+      // 1) Kiểm tra ô dán hàng loạt (parseBulkFacebookInput) bắt đủ 10/10 link
+      const bulkParsed = parseBulkFacebookInput(tenRawLinks.join('\n'));
+      expect(bulkParsed.items).toHaveLength(10);
+
+      // 2) Kiểm tra chuẩn hóa URL & sinh 10 videoId hoàn toàn khác nhau, sạch tracking params
+      const normalizedList = bulkParsed.items.map((it) =>
+        normalizeFacebookVideoUrl(it.url),
+      );
+      expect(normalizedList.every((n) => n !== null)).toBe(true);
+
+      const ids = normalizedList.map((n) => n!.videoId);
+      expect(ids.every((id) => id.startsWith('fb_') && id.length >= 8)).toBe(
+        true,
+      );
+      expect(new Set(ids).size).toBe(10);
+
+      // Xác nhận query tracking bị xóa sạch nhưng tham số v= được giữ nguyên
+      expect(normalizedList[0]!.canonicalUrl).toBe(
+        'https://www.facebook.com/watch/?v=100000000001',
+      );
+      expect(normalizedList[1]!.canonicalUrl).toBe(
+        'https://www.facebook.com/watch/?v=100000000002',
+      );
+      expect(normalizedList[9]!.canonicalUrl).toBe(
+        'https://www.facebook.com/share/p/1PqRsTuVw10',
+      );
     });
 
     it('sinh video_id duy nhất fb_<fbVideoId> cho mọi định dạng URL Facebook', () => {
