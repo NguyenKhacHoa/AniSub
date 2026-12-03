@@ -24,6 +24,7 @@ import {
 } from '@/app/api/videos/import-facebook/route';
 import {
   buildFacebookBookmarkletCode,
+  extractFacebookItemsFromDocument,
   parseBulkFacebookInput,
 } from '@/components/workspace/FacebookImportModal';
 import type { CinemaVideoItem } from '@/types/workspace';
@@ -295,6 +296,79 @@ describe('AniSub Facebook Cinema — Automated Test Suite', () => {
       expect(normalizedList[9]!.canonicalUrl).toBe(
         'https://www.facebook.com/share/p/1PqRsTuVw10',
       );
+    });
+
+    it('Bookmarklet DOM extractor quét đủ 8 thẻ <a href> (Mùa 1..Mùa 8), bỏ qua nút "Tình Báo Hàng Ngày" và gắn đúng tên phim chuẩn', () => {
+      const mockAnchors = [
+        {
+          href: 'https://www.facebook.com/tinhbaohangngay',
+          innerText: 'Tình Báo Hàng Ngày',
+        },
+        {
+          href: 'https://www.facebook.com/reel/800000000001/?mibextid=abc',
+          innerText: 'Mùa 1',
+        },
+        {
+          href: 'https://www.facebook.com/reel/800000000002/?mibextid=abc',
+          innerText: 'Mùa 2',
+        },
+        {
+          href: 'https://www.facebook.com/watch/?v=800000000003&ref=sharing',
+          innerText: 'Mùa 3',
+        },
+        {
+          href: 'https://www.facebook.com/fanpage/videos/800000000004/',
+          innerText: 'Mùa 4',
+        },
+        {
+          href: 'https://www.facebook.com/share/v/1SeasonFive05/?mibextid=xyz',
+          innerText: 'Mùa 5',
+        },
+        {
+          href: 'https://fb.watch/seasonSix06/?mibextid=xyz',
+          innerText: 'Mùa 6',
+        },
+        {
+          href: 'https://l.facebook.com/l.php?u=https%3A%2F%2Fwww.facebook.com%2Freel%2F800000000007%2F%3Fmibextid%3Dabc&h=AT1',
+          innerText: 'Mùa 7',
+        },
+        {
+          href: 'https://www.facebook.com/reels/800000000008/',
+          innerText: 'Mùa 8',
+        },
+      ];
+
+      const mockDoc = {
+        querySelectorAll: (sel: string) =>
+          sel === 'a[href]' ? mockAnchors : [],
+        body: {
+          innerText:
+            'Tình Báo Hàng Ngày\n166K lượt xem · 1,1K cảm xúc\nThủ tiết ba năm, phu quân Nguyên Anh đã trở về\nMùa 1\nMùa 2\nMùa 3\nMùa 4\nMùa 5\nMùa 6\nMùa 7\nMùa 8',
+        },
+      };
+
+      const extracted = extractFacebookItemsFromDocument(
+        mockDoc,
+        'https://www.facebook.com/tinhbaohangngay/posts/pfbid02summaryPost',
+      );
+
+      expect(extracted).toHaveLength(8);
+      extracted.forEach((item, idx) => {
+        const expectedSeason = `Mùa ${idx + 1}`;
+        expect(item.title).toContain(expectedSeason);
+        expect(item.title).toContain(
+          'Thủ tiết ba năm, phu quân Nguyên Anh đã trở về',
+        );
+        expect(item.title).not.toContain('Tình Báo Hàng Ngày');
+        expect(item.title).not.toContain('166K lượt xem');
+      });
+
+      // Xác nhận mã Bookmarklet sinh ra quét toàn bộ a[href] và hiển thị thông báo số lượng phần/tập
+      const bmCode = decodeURIComponent(
+        buildFacebookBookmarkletCode('https://ani-sub-silk.vercel.app'),
+      );
+      expect(bmCode).toContain("document.querySelectorAll('a[href]')");
+      expect(bmCode).toContain('phần/tập! Đang chuyển sang AniSub...');
     });
 
     it('sinh video_id duy nhất fb_<fbVideoId> cho mọi định dạng URL Facebook', () => {
@@ -731,7 +805,7 @@ describe('AniSub Facebook Cinema — Automated Test Suite', () => {
       expect(decoded).toContain('ANISUB_FB_IMPORT:');
       expect(decoded).toContain('[role="dialog"]');
       expect(decoded).toContain('[role="main"]');
-      expect(decoded).toContain('getBoundingClientRect');
+      expect(decoded).toContain("document.querySelectorAll('a[href]')");
       expect(decoded).toContain('đoạn chat');
       expect(decoded).not.toContain('document.title');
       expect(decoded).not.toContain('fetch(');
