@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   analyzeSeriesCoverage,
   cleanSeriesTitleFromMetadata,
+  extractCoveredEpisodeRange,
   groupFacebookVideosIntoSeries,
   groupVideosIntoSeries,
   matchExistingSeriesTitle,
@@ -211,6 +212,43 @@ describe('AniSub Facebook Cinema — Automated Test Suite', () => {
       ]);
       expect(report.missingNumbers).toEqual([9]);
       expect(report.duplicateLabels).toEqual([]);
+    });
+
+    it('Dải bao phủ (Range Coverage): "Mùa 1 - Mùa 3", "Mùa 4 - Mùa 6", "Mùa 7", "Mùa 8" trả về mảng thiếu rỗng [] và chỉ báo khuyết Mùa 7 khi thực sự thiếu', () => {
+      // Kiểm tra trực tiếp helper extractCoveredEpisodeRange với nhiều định dạng dải
+      expect(extractCoveredEpisodeRange('Mùa 1 - Mùa 3', 1)).toEqual([1, 3]);
+      expect(extractCoveredEpisodeRange('Mùa 4 – Mùa 6', 4)).toEqual([4, 6]);
+      expect(extractCoveredEpisodeRange('Mùa 1-3', 1)).toEqual([1, 3]);
+      expect(extractCoveredEpisodeRange('Tập 10 đến 15', 10)).toEqual([10, 15]);
+      expect(extractCoveredEpisodeRange('1~4', 1)).toEqual([1, 4]);
+      expect(extractCoveredEpisodeRange('Mùa 7', 7)).toEqual([7, 7]);
+      // Nếu episode_label chỉ lưu 1 số nhưng title chứa dải "Mùa 1 - Mùa 3" -> tự nâng cấp dải
+      expect(
+        extractCoveredEpisodeRange(
+          'Mùa 1',
+          1,
+          'Sơn Hải Tàng Khư Mùa 1 - Mùa 3 Full Thuyết Minh',
+        ),
+      ).toEqual([1, 3]);
+
+      // Đủ 1..8 qua các video gộp -> 0 báo lỗi giả
+      const fullReport = analyzeSeriesCoverage('Sơn Hải Tàng Khư', [
+        { episodeLabel: 'Mùa 1 - Mùa 3', episodeNumber: 1 },
+        { episodeLabel: 'Mùa 4 - Mùa 6', episodeNumber: 4 },
+        { episodeLabel: 'Mùa 7', episodeNumber: 7 },
+        { episodeLabel: 'Mùa 8', episodeNumber: 8 },
+      ]);
+      expect(fullReport.unitLabel).toBe('Mùa');
+      expect(fullReport.missingNumbers).toEqual([]);
+
+      // Thiếu Mùa 7 -> chỉ báo đúng [7], không báo giả 2, 3, 5, 6
+      const missing7Report = analyzeSeriesCoverage('Sơn Hải Tàng Khư', [
+        { episodeLabel: 'Mùa 1 - Mùa 3', episodeNumber: 1 },
+        { episodeLabel: 'Mùa 4 - Mùa 6', episodeNumber: 4 },
+        { episodeLabel: 'Mùa 8', episodeNumber: 8 },
+      ]);
+      expect(missing7Report.unitLabel).toBe('Mùa');
+      expect(missing7Report.missingNumbers).toEqual([7]);
     });
   });
 

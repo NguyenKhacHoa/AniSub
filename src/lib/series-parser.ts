@@ -157,29 +157,29 @@ export function parseEpisodeInfo(
   fallbackEpisodeNumber: number | null = null,
 ): ParsedEpisodeInfo {
   const seasonMatch = title.match(
-    /\b(?:mùa|mua|season|ss|phần|phan)\s*\.?\s*(\d{1,2})(?:\s*[-–~&+]\s*(\d{1,2}))?\b/i,
+    /(?:^|[^\p{L}\p{N}])((?:mùa|mua|season|ss|phần|phan)\s*\.?\s*(\d{1,2})(?:(?:\s*[-–—~&+]\s*|\s+(?:đến|den|tới|toi|to)\s+)(?:(?:mùa|mua|season|ss|phần|phan)\s*\.?\s*)?(\d{1,2}))?)(?=$|[^\p{L}\p{N}])/iu,
   );
-  const seasonKeywordRaw = seasonMatch?.[0] ?? '';
-  const seasonNumber = seasonMatch ? Number.parseInt(seasonMatch[1], 10) : null;
-  const seasonEndNumber = seasonMatch?.[2]
-    ? Number.parseInt(seasonMatch[2], 10)
+  const seasonKeywordRaw = seasonMatch?.[1] ?? '';
+  const seasonNumber = seasonMatch ? Number.parseInt(seasonMatch[2], 10) : null;
+  const seasonEndNumber = seasonMatch?.[3]
+    ? Number.parseInt(seasonMatch[3], 10)
     : null;
   const isPartKeyword = /^(?:phần|phan)/i.test(seasonKeywordRaw.trim());
 
-  // Tìm số tập (hỗ trợ dải tập như 01-02, 258-259, 10 - 11, 12&13)
+  // Tìm số tập (hỗ trợ dải tập như 01-02, 258-259, 10 - 11, 12&13, Tập 10 đến 15, Tập 10 - Tập 15)
   const epMatch = title.match(
-    /\b(?:tập|tap|ep|episode|chương|chuong)\s*\.?\s*(\d{1,4})(?:\s*[-–~&+]\s*(\d{1,4}))?\b/i,
+    /(?:^|[^\p{L}\p{N}])((?:tập|tap|ep|episode|chương|chuong)\s*\.?\s*(\d{1,4})(?:(?:\s*[-–—~&+]\s*|\s+(?:đến|den|tới|toi|to)\s+)(?:(?:tập|tap|ep|episode|chương|chuong)\s*\.?\s*)?(\d{1,4}))?)(?=$|[^\p{L}\p{N}])/iu,
   );
 
   if (epMatch) {
-    const startNum = Number.parseInt(epMatch[1], 10);
-    const endNum = epMatch[2] ? Number.parseInt(epMatch[2], 10) : startNum;
-    const isChapter = /^(?:chương|chuong)/i.test(epMatch[0].trim());
+    const startNum = Number.parseInt(epMatch[2], 10);
+    const endNum = epMatch[3] ? Number.parseInt(epMatch[3], 10) : startNum;
+    const isChapter = /^(?:chương|chuong)/i.test(epMatch[1].trim());
     const prefix = isChapter ? 'Chương' : 'Tập';
     const epRangeStr =
-      epMatch[2] && endNum !== startNum
-        ? `${epMatch[1]}-${epMatch[2]}`
-        : `${epMatch[1]}`;
+      epMatch[3] && endNum !== startNum
+        ? `${epMatch[2]}-${epMatch[3]}`
+        : `${epMatch[2]}`;
 
     let episodeLabel = `${prefix} ${epRangeStr}`;
     if (seasonNumber !== null) {
@@ -392,15 +392,100 @@ export interface SeriesCoverageReport {
 }
 
 /**
- * Phân tích độ phủ số mùa/phần/tập của một bộ phim:
+ * Bóc tách dải số bao phủ `[start, end]` từ `episode_label`, `episode_number` và `title`.
+ * - Hỗ trợ đầy đủ các biến thể dải gộp: "Mùa 1 - Mùa 3", "Mùa 1-3", "Mùa 4 – Mùa 6",
+ *   "Tập 10 đến 15", "Tập 10–15", "Phần 1 tới Phần 3", "1~4".
+ * - Nếu `episode_label` chỉ chứa 1 số đơn lẻ (vd "Mùa 1"), tự kiểm tra thêm `title`
+ *   để nâng cấp sang dải `[start, end]` nếu `title` có dải bao gồm số đó (vd "Mùa 1 - Mùa 3").
+ * - Nếu chỉ có 1 số đơn lẻ, trả về `[n, n]`.
+ */
+export function extractCoveredEpisodeRange(
+  episodeLabel?: string | null,
+  episodeNumber?: number | null,
+  title?: string | null,
+): [number, number] | null {
+  const UNIT_RANGE_RE =
+    /(?:mùa|mua|season|ss|phần|phan|tập|tap|ep|episode|chương|chuong)\s*\.?\s*(\d{1,4})(?:(?:\s*[-–—~&+]\s*|\s+(?:đến|den|tới|toi|to)\s+)(?:(?:mùa|mua|season|ss|phần|phan|tập|tap|ep|episode|chương|chuong)\s*\.?\s*)?(\d{1,4}))?/iu;
+  const BARE_RANGE_RE =
+    /^\s*(\d{1,4})(?:(?:\s*[-–—~&+]\s*|\s+(?:đến|den|tới|toi|to)\s+)(\d{1,4}))?\s*$/iu;
+
+  const parseFromText = (
+    raw: string | null | undefined,
+    allowBare: boolean,
+  ): [number, number] | null => {
+    const text = (raw || '').trim();
+    if (!text) return null;
+
+    const unitMatch = text.match(UNIT_RANGE_RE);
+    const match = unitMatch ?? (allowBare ? text.match(BARE_RANGE_RE) : null);
+    if (!match) return null;
+
+    const start = Number.parseInt(match[1], 10);
+    if (!Number.isFinite(start) || start <= 0) return null;
+
+    const rawEnd = match[2] ? Number.parseInt(match[2], 10) : start;
+    if (
+      Number.isFinite(rawEnd) &&
+      rawEnd >= start &&
+      rawEnd - start <= 100
+    ) {
+      return [start, rawEnd];
+    }
+
+    return [start, start];
+  };
+
+  const labelRange = parseFromText(episodeLabel, true);
+  if (labelRange) {
+    // Đã là dải nhiều tập/mùa (start < end) -> dùng trực tiếp
+    if (labelRange[1] > labelRange[0]) {
+      return labelRange;
+    }
+
+    // episodeLabel chỉ có 1 số -> thử kiểm tra title xem có phải video gộp nhiều mùa/tập không
+    const titleRange = parseFromText(title, false);
+    if (
+      titleRange &&
+      titleRange[1] > titleRange[0] &&
+      labelRange[0] >= titleRange[0] &&
+      labelRange[0] <= titleRange[1]
+    ) {
+      return titleRange;
+    }
+
+    return labelRange;
+  }
+
+  const titleRange = parseFromText(title, false);
+  if (titleRange) {
+    return titleRange;
+  }
+
+  if (
+    typeof episodeNumber === 'number' &&
+    Number.isFinite(episodeNumber) &&
+    episodeNumber > 0
+  ) {
+    const n = Math.floor(episodeNumber);
+    return [n, n];
+  }
+
+  return null;
+}
+
+/**
+ * Phân tích độ phủ số mùa/phần/tập của một bộ phim theo Dải bao phủ (Range Coverage):
  * - Phát hiện các nhãn bị trùng (ví dụ 2 video cùng gắn "Mùa 6").
- * - Dò dãy số nguyên từ min đến max (hỗ trợ cả dải "Mùa 1 - 4") để phát hiện các số bị khuyết ở giữa.
+ * - Bóc tách toàn bộ dải `[start, end]` của từng video (hỗ trợ "Mùa 1 - Mùa 3", "Mùa 4 – Mùa 6",
+ *   "Tập 10 đến 15", "1~4"...) để gom vào `coveredNumbers`, chỉ báo khuyết số `X` nằm giữa
+ *   `min(coveredNumbers)` và `max(coveredNumbers)` mà không thuộc `coveredNumbers`.
  */
 export function analyzeSeriesCoverage(
   seriesTitle: string,
   episodes: Array<{
     episodeLabel?: string | null;
     episodeNumber?: number | null;
+    title?: string | null;
   }>,
 ): SeriesCoverageReport {
   const labelCounts = new Map<string, { display: string; count: number }>();
@@ -423,27 +508,16 @@ export function analyzeSeriesCoverage(
     if (/^(?:mùa|mua|season)/i.test(rawLabel)) seasonHits += 1;
     else if (/^(?:phần|phan)/i.test(rawLabel)) partHits += 1;
 
-    const rangeMatch = rawLabel.match(
-      /(?:mùa|mua|season|ss|phần|phan|tập|tap|ep|episode)\s*\.?\s*(\d{1,4})(?:\s*[-–~&+]\s*(\d{1,4}))?/i,
+    const range = extractCoveredEpisodeRange(
+      ep.episodeLabel,
+      ep.episodeNumber,
+      ep.title,
     );
-    if (rangeMatch) {
-      const start = Number.parseInt(rangeMatch[1], 10);
-      const end = rangeMatch[2]
-        ? Number.parseInt(rangeMatch[2], 10)
-        : start;
-      if (Number.isFinite(start) && Number.isFinite(end) && end >= start && end - start <= 100) {
-        for (let n = start; n <= end; n += 1) {
-          coveredNumbers.add(n);
-        }
-      } else if (Number.isFinite(start)) {
-        coveredNumbers.add(start);
+    if (range) {
+      const [start, end] = range;
+      for (let n = start; n <= end; n += 1) {
+        coveredNumbers.add(n);
       }
-    } else if (
-      typeof ep.episodeNumber === 'number' &&
-      Number.isFinite(ep.episodeNumber) &&
-      ep.episodeNumber > 0
-    ) {
-      coveredNumbers.add(Math.floor(ep.episodeNumber));
     }
   }
 
@@ -497,19 +571,25 @@ export function formatSeriesRangeBadge(series: SeriesGroup): string {
   const epNums: number[] = [];
 
   for (const lb of labels) {
-    const sm = lb.match(/^(?:mùa|mua|season)\s*\.?\s*(\d{1,3})(?:\s*[-–~]\s*(\d{1,3}))?/i);
+    const sm = lb.match(
+      /^(?:mùa|mua|season)\s*\.?\s*(\d{1,3})(?:(?:\s*[-–—~&+]\s*|\s+(?:đến|den|tới|toi|to)\s+)(?:(?:mùa|mua|season)\s*\.?\s*)?(\d{1,3}))?/iu,
+    );
     if (sm) {
       seasonNums.push(Number.parseInt(sm[1], 10));
       if (sm[2]) seasonNums.push(Number.parseInt(sm[2], 10));
       continue;
     }
-    const pm = lb.match(/^(?:phần|phan)\s*\.?\s*(\d{1,3})(?:\s*[-–~]\s*(\d{1,3}))?/i);
+    const pm = lb.match(
+      /^(?:phần|phan)\s*\.?\s*(\d{1,3})(?:(?:\s*[-–—~&+]\s*|\s+(?:đến|den|tới|toi|to)\s+)(?:(?:phần|phan)\s*\.?\s*)?(\d{1,3}))?/iu,
+    );
     if (pm) {
       partNums.push(Number.parseInt(pm[1], 10));
       if (pm[2]) partNums.push(Number.parseInt(pm[2], 10));
       continue;
     }
-    const em = lb.match(/^(?:tập|tap|ep|episode)\s*\.?\s*(\d{1,4})(?:\s*[-–~]\s*(\d{1,4}))?/i);
+    const em = lb.match(
+      /^(?:tập|tap|ep|episode)\s*\.?\s*(\d{1,4})(?:(?:\s*[-–—~&+]\s*|\s+(?:đến|den|tới|toi|to)\s+)(?:(?:tập|tap|ep|episode)\s*\.?\s*)?(\d{1,4}))?/iu,
+    );
     if (em) {
       epNums.push(Number.parseInt(em[1], 10));
       if (em[2]) epNums.push(Number.parseInt(em[2], 10));

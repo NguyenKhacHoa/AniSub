@@ -180,6 +180,7 @@ export function FacebookSeriesOrganizer({
           g.episodes.map((e) => ({
             episodeLabel: e.video.episode_label || e.episodeLabel,
             episodeNumber: e.video.episode_number,
+            title: e.video.title,
           })),
         );
         const hubUrl =
