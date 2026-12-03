@@ -9,8 +9,10 @@ import {
   parseEpisodeInfo,
 } from '@/lib/series-parser';
 import {
+  extractCleanSeriesName,
   extractRealSeriesTitle,
   isGenericFbHeader,
+  isInvalidSeriesTitle,
   parseFacebookItemByRegex,
   stripLeadingFbMetrics,
 } from '@/lib/facebook/metadata';
@@ -20,6 +22,7 @@ import {
   normalizeFacebookVideoUrl,
   parseFacebookDurationSeconds,
   planSmartDeltaFacebookRows,
+  resolveFacebookBatchSeriesTitles,
   sanitizeFacebookAuthorName,
 } from '@/app/api/videos/import-facebook/route';
 import {
@@ -363,12 +366,66 @@ describe('AniSub Facebook Cinema — Automated Test Suite', () => {
         expect(item.title).not.toContain('166K lượt xem');
       });
 
-      // Xác nhận mã Bookmarklet sinh ra quét toàn bộ a[href] và hiển thị thông báo số lượng phần/tập
+      // Xác nhận mã Bookmarklet sinh ra quét theo đúng khung đang xem (dialog/article/main, chặn sidebar complementary)
       const bmCode = decodeURIComponent(
         buildFacebookBookmarkletCode('https://ani-sub-silk.vercel.app'),
       );
-      expect(bmCode).toContain("document.querySelectorAll('a[href]')");
+      expect(bmCode).toContain("activeRoot.querySelectorAll('a[href]')");
+      expect(bmCode).toContain('[role="complementary"]');
       expect(bmCode).toContain('phần/tập! Đang chuyển sang AniSub...');
+    });
+
+    it('Cao Vũ 4 biến thể ("(tiếp)", "(END)", dính disclaimer AI, dính "Bộ phim lấy bối cảnh...") đều gom đúng 1 bộ duy nhất và giữ nguyên 100% các bộ cũ', () => {
+      // 1. Nhãn trạng thái ngắn phải bị loại khỏi series_title
+      expect(isInvalidSeriesTitle('(tiếp)')).toBe(true);
+      expect(isInvalidSeriesTitle('(END)')).toBe(true);
+      expect(isInvalidSeriesTitle('(Full)')).toBe(true);
+      expect(isInvalidSeriesTitle('Mùa 3')).toBe(true);
+      expect(isInvalidSeriesTitle('Cao Vũ: Tôi Trở Thành Võ Giả Toàn Hệ')).toBe(
+        false,
+      );
+
+      // 2. Cắt sạch disclaimer AI & mô tả "Bộ phim lấy bối cảnh..."
+      expect(
+        extractCleanSeriesName(
+          'Cao Vũ: Tôi Trở Thành Võ Giả Toàn Hệ (Nội dung giải trí hư cấu hỗ trợ bởi AI • Phù hợp khán giả từ 16 tuổi) Bộ phim lấy bối cảnh tại một thế giới song song...',
+        ),
+      ).toBe('Cao Vũ: Tôi Trở Thành Võ Giả Toàn Hệ');
+      expect(
+        extractCleanSeriesName(
+          'Cao Vũ: Tôi Trở Thành Võ Giả Toàn Hệ Bộ phim lấy bối cảnh tại một thế giới song song...',
+        ),
+      ).toBe('Cao Vũ: Tôi Trở Thành Võ Giả Toàn Hệ');
+      expect(extractCleanSeriesName('(tiếp)')).toBe('');
+      expect(extractCleanSeriesName('(END)')).toBe('');
+
+      // 3. Gom cả 4 biến thể trong cùng 1 lô về ĐÚNG 1 series_title duy nhất
+      const batchResolved = resolveFacebookBatchSeriesTitles(
+        [
+          '(tiếp)',
+          '(END)',
+          'Cao Vũ: Tôi Trở Thành Võ Giả Toàn Hệ (Nội dung giải trí hư cấu hỗ trợ bởi AI • Phù hợp khán giả từ 16 tuổi) Bộ phim lấy bối cảnh...',
+          'Cao Vũ: Tôi Trở Thành Võ Giả Toàn Hệ Bộ phim lấy bối cảnh tại một thế giới song song...',
+        ],
+        'Cao Vũ: Tôi Trở Thành Võ Giả Toàn Hệ',
+      );
+      expect(batchResolved).toEqual([
+        'Cao Vũ: Tôi Trở Thành Võ Giả Toàn Hệ',
+        'Cao Vũ: Tôi Trở Thành Võ Giả Toàn Hệ',
+        'Cao Vũ: Tôi Trở Thành Võ Giả Toàn Hệ',
+        'Cao Vũ: Tôi Trở Thành Võ Giả Toàn Hệ',
+      ]);
+      expect(new Set(batchResolved).size).toBe(1);
+
+      // 4. Bảo toàn 100% các bộ phim bình thường đang có
+      expect(extractCleanSeriesName('Thái Huyền Thai Châu Truyện')).toBe(
+        'Thái Huyền Thai Châu Truyện',
+      );
+      expect(
+        extractCleanSeriesName(
+          'Tụ Bảo Tiên Bồn: Tạp Linh Căn Mới Là BOSS Thật Sự',
+        ),
+      ).toBe('Tụ Bảo Tiên Bồn: Tạp Linh Căn Mới Là BOSS Thật Sự');
     });
 
     it('sinh video_id duy nhất fb_<fbVideoId> cho mọi định dạng URL Facebook', () => {
@@ -805,7 +862,8 @@ describe('AniSub Facebook Cinema — Automated Test Suite', () => {
       expect(decoded).toContain('ANISUB_FB_IMPORT:');
       expect(decoded).toContain('[role="dialog"]');
       expect(decoded).toContain('[role="main"]');
-      expect(decoded).toContain("document.querySelectorAll('a[href]')");
+      expect(decoded).toContain("activeRoot.querySelectorAll('a[href]')");
+      expect(decoded).toContain('[role="complementary"]');
       expect(decoded).toContain('đoạn chat');
       expect(decoded).not.toContain('document.title');
       expect(decoded).not.toContain('fetch(');

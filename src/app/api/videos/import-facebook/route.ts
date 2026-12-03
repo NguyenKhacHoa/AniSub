@@ -16,9 +16,12 @@ import {
 } from '@/lib/series-parser';
 import {
   GENERIC_FB_HEADERS,
+  INVALID_SERIES_TITLES,
+  extractCleanSeriesName,
   extractRealSeriesTitle,
   fetchFacebookOpenGraphMetadata,
   isGenericFbHeader,
+  isInvalidSeriesTitle,
   parseFacebookItemByRegex,
   refineFacebookBatchWithGemini,
   stripLeadingFbMetrics,
@@ -26,8 +29,11 @@ import {
 
 export {
   GENERIC_FB_HEADERS,
+  INVALID_SERIES_TITLES,
+  extractCleanSeriesName,
   extractRealSeriesTitle,
   isGenericFbHeader,
+  isInvalidSeriesTitle,
   stripLeadingFbMetrics,
 };
 import { loadWorkspaceDataForUser } from '@/lib/workspace/loader';
@@ -322,6 +328,56 @@ export interface DeltaIncomingEpisode {
   ogDescription: string | null;
   finalUrl: string;
   durationSeconds: number;
+}
+
+/**
+ * Chuẩn hóa & gom nhóm tên bộ phim cho cả lô (batch) tập Facebook:
+ * - Cắt bỏ disclaimer AI, phần mô tả cốt truyện ("Bộ phim lấy bối cảnh...") và hậu tố mùa/tập/trạng thái.
+ * - Các tập có tiêu đề ngắn/nhãn phụ rơi vào `INVALID_SERIES_TITLES` (`(tiếp)`, `(END)`, `(Full)`...)
+ *   tuyệt đối không tự tách thành thẻ riêng mà kế thừa tên phim sạch chung của cả lô (hoặc `fallbackBatchTitle`).
+ */
+export function resolveFacebookBatchSeriesTitles(
+  rawTitles: Array<string | null | undefined>,
+  fallbackBatchTitle?: string | null,
+): string[] {
+  const isPlaceholder = (t: string | undefined | null) =>
+    !t ||
+    t === 'Video Facebook chưa phân loại' ||
+    t === 'Phim Facebook (Chưa rõ tên)' ||
+    t === 'Bộ phim Facebook' ||
+    isInvalidSeriesTitle(t);
+
+  const cleanedPerItem = rawTitles.map((raw) => {
+    const c = extractCleanSeriesName(raw);
+    return isPlaceholder(c) ? '' : c;
+  });
+
+  const cleanFallback = extractCleanSeriesName(fallbackBatchTitle);
+  const counts = new Map<string, { display: string; count: number }>();
+  let validTotal = 0;
+
+  for (const cand of cleanedPerItem) {
+    if (!cand) continue;
+    const slug = normalizeSeriesSlug(cand);
+    if (!slug) continue;
+    validTotal += 1;
+    const prev = counts.get(slug);
+    if (prev) prev.count += 1;
+    else counts.set(slug, { display: cand, count: 1 });
+  }
+
+  const sortedVotes = Array.from(counts.values()).sort(
+    (a, b) => b.count - a.count || b.display.length - a.display.length,
+  );
+  const batchMajority =
+    (sortedVotes.length > 0 &&
+    (sortedVotes.length === 1 || sortedVotes[0].count >= validTotal * 0.5)
+      ? sortedVotes[0].display
+      : '') ||
+    (!isPlaceholder(cleanFallback) ? cleanFallback : '') ||
+    'Video Facebook chưa phân loại';
+
+  return cleanedPerItem.map((c) => c || batchMajority);
 }
 
 /**
@@ -759,15 +815,16 @@ export async function POST(request: Request) {
     : new Map();
 
   // Gom nhóm nhất quán theo normalized_series_title + Majority Vote trong cùng lô + So khớp tiền tố thông minh với bộ phim đã có trong DB
-  // TUYỆT ĐỐI không nhận tiêu đề chuyên mục ("Tình Báo Hàng Ngày"...) làm tên phim
+  // TUYỆT ĐỐI không nhận tiêu đề chuyên mục ("Tình Báo Hàng Ngày"...) hay nhãn trạng thái ("(tiếp)", "(END)") làm tên phim
   const isPlaceholderOrGeneric = (t: string | undefined | null) =>
     !t ||
     t === 'Video Facebook chưa phân loại' ||
     t === 'Phim Facebook (Chưa rõ tên)' ||
     t === 'Bộ phim Facebook' ||
-    isGenericFbHeader(t);
+    isGenericFbHeader(t) ||
+    isInvalidSeriesTitle(t);
 
-  // Tính Majority Vote trên các tiêu đề hợp lệ trong lô hiện tại (dùng để cứu các tập bị dính tiêu đề rác/rỗng cùng lô)
+  // Tính Majority Vote trên các tiêu đề sạch hợp lệ trong lô hiện tại (dùng để cứu các tập bị dính "(tiếp)" / "(END)" / rỗng)
   let batchMajorityTitle: string | null = null;
   if (!optionalTargetSeries && enrichedItems.length >= 2) {
     const counts = new Map<string, { display: string; count: number }>();
@@ -776,10 +833,11 @@ export async function POST(request: Request) {
       const it = enrichedItems[idx];
       const aiItem = aiParsedMap.get(it.index);
       const rxItem = regexParsed[idx];
-      const cand =
+      const rawCand =
         (!isPlaceholderOrGeneric(aiItem?.seriesTitle) ? aiItem!.seriesTitle : '') ||
         (!isPlaceholderOrGeneric(rxItem.seriesTitle) ? rxItem.seriesTitle : '');
-      if (!cand) continue;
+      const cand = extractCleanSeriesName(rawCand);
+      if (!cand || isPlaceholderOrGeneric(cand)) continue;
       const slug = normalizeSeriesSlug(cand);
       if (!slug) continue;
       validTotal += 1;
@@ -792,8 +850,7 @@ export async function POST(request: Request) {
     );
     if (
       sortedVotes.length > 0 &&
-      sortedVotes[0].count >= 2 &&
-      sortedVotes[0].count >= validTotal * 0.5
+      (sortedVotes.length === 1 || sortedVotes[0].count >= validTotal * 0.5)
     ) {
       batchMajorityTitle = sortedVotes[0].display;
     }
@@ -806,10 +863,13 @@ export async function POST(request: Request) {
     const aiItem = aiParsedMap.get(it.index);
     const rxItem = regexParsed[idx];
 
+    const aiClean = extractCleanSeriesName(aiItem?.seriesTitle);
+    const rxClean = extractCleanSeriesName(rxItem.seriesTitle);
+
     const rawCandidate =
       optionalTargetSeries ||
-      (!isPlaceholderOrGeneric(aiItem?.seriesTitle) ? aiItem!.seriesTitle : '') ||
-      (!isPlaceholderOrGeneric(rxItem.seriesTitle) ? rxItem.seriesTitle : '') ||
+      (!isPlaceholderOrGeneric(aiClean) ? aiClean : '') ||
+      (!isPlaceholderOrGeneric(rxClean) ? rxClean : '') ||
       batchMajorityTitle ||
       'Video Facebook chưa phân loại';
 
@@ -817,7 +877,9 @@ export async function POST(request: Request) {
       optionalTargetSeries ||
       (rawCandidate === 'Video Facebook chưa phân loại'
         ? rawCandidate
-        : cleanSeriesTitleFromMetadata(rawCandidate) || rawCandidate);
+        : extractCleanSeriesName(
+            cleanSeriesTitleFromMetadata(rawCandidate) || rawCandidate,
+          ) || rawCandidate);
 
     // Ưu tiên khớp vào bộ phim đã có trong DB / đã xuất hiện trong lô (khớp chính xác, >= 80% từ khóa hoặc tiền tố >= 18 ký tự)
     const matchedCanonical =

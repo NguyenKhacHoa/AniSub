@@ -45,6 +45,132 @@ const GENERIC_FB_HEADER_SET = new Set<string>(
 );
 
 /**
+ * Danh sách nhãn phụ / trạng thái ngắn tuyệt đối KHÔNG bao giờ được dùng làm `series_title`.
+ */
+export const INVALID_SERIES_TITLES = [
+  'tiếp',
+  'tiep',
+  'end',
+  'full',
+  'xem tiếp',
+  'xem tiep',
+  'link',
+  'tại đây',
+  'tai day',
+  'hết',
+  'het',
+  'cuối',
+  'cuoi',
+  'tập cuối',
+  'tap cuoi',
+  'phần tiếp',
+  'phan tiep',
+  'tập tiếp',
+  'tap tiep',
+] as const;
+
+const INVALID_SERIES_TITLE_SET = new Set<string>(
+  INVALID_SERIES_TITLES.map((t) => t.normalize('NFC').toLowerCase()),
+);
+
+const EPISODE_MARKER_ONLY_RE =
+  /^(?:(?:mùa|mua|season|ss|phần|phan|tập|tap|ep|episode|chương|chuong)\s*\.?\s*\d{1,4}(?:(?:\s*[-–—~&+]\s*|\s+(?:đến|den|tới|toi|to)\s+)(?:(?:mùa|mua|season|ss|phần|phan|tập|tap|ep|episode|chương|chuong)\s*\.?\s*)?\d{1,4})?[\s:|–—\-•·.,()[\]]*)+$/iu;
+
+/**
+ * Kiểm tra chuỗi có rơi vào `INVALID_SERIES_TITLES` hay không:
+ * - Nhãn trạng thái ngắn: `(tiếp)`, `tiếp`, `(END)`, `END`, `(Full)`, `Full`, `Xem tiếp`, `Link`, `Tại đây`...
+ * - Chỉ chứa số mùa/tập/phần: `Mùa 1`, `Tập 5`, `Phần 2`...
+ * - Nhãn chuyên mục Fanpage (`GENERIC_FB_HEADERS`).
+ * - Chuỗi ngắn dưới 4 ký tự chữ sau khi bỏ dấu ngoặc/số/dấu câu.
+ */
+export function isInvalidSeriesTitle(raw: string | null | undefined): boolean {
+  if (!raw) return true;
+  const cleaned = raw
+    .normalize('NFC')
+    .replace(/[\[\]()【】<>「」『』]/g, ' ')
+    .replace(/^[\s:|–—\-•·.,!?#@★☆🔥⚡🎬📺]+|[\s:|–—\-•·.,!?#@★☆🔥⚡🎬📺]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+
+  if (!cleaned) return true;
+  if (INVALID_SERIES_TITLE_SET.has(cleaned)) return true;
+  if (GENERIC_FB_HEADER_SET.has(cleaned)) return true;
+  if (EPISODE_MARKER_ONLY_RE.test(cleaned)) return true;
+
+  const lettersOnly = cleaned.replace(/[\d\s:|–—\-•·.,!?#@/\\+~&]+/g, '');
+  if (lettersOnly.length < 4) return true;
+
+  return false;
+}
+
+/**
+ * Chuẩn hóa tên bộ phim sạch từ tiêu đề / caption Facebook (`extractCleanSeriesName`):
+ * 1. Lọc tiền tố thống kê tương tác (`166K lượt xem · 1,1K cảm xúc`) và tiêu đề chuyên mục (`Tình Báo Hàng Ngày`).
+ * 2. Cắt bỏ hoàn toàn cụm disclaimer AI/độ tuổi (`(Nội dung giải trí hư cấu...`, `Phù hợp khán giả từ...`).
+ * 3. Cắt bỏ phần tóm tắt cốt truyện (`Bộ phim lấy bối cảnh...`, `Câu chuyện kể về...`, `Nội dung phim...`, `Tóm tắt:...`).
+ * 4. Cắt bỏ hậu tố mùa/tập/trạng thái ở cuối tên phim (`- Mùa 1-5`, `| Mùa 6-9`, `Tập 10`, `(END)`, `(tiếp)`).
+ * 5. Nếu kết quả rơi vào `INVALID_SERIES_TITLES` -> trả về `""` để kế thừa tên bộ phim của lô (batch).
+ * - Bảo toàn 100% các tên phim bình thường (vd `"Thái Huyền Thai Châu Truyện"`, `"Tụ Bảo Tiên Bồn: Tạp Linh Căn Mới Là BOSS Thật Sự"`).
+ */
+export function extractCleanSeriesName(rawTitle: string | null | undefined): string {
+  if (!rawTitle) return '';
+
+  // Chọn dòng đầu tiên có nghĩa (bỏ qua dòng thống kê & tiêu đề chuyên mục)
+  let cleaned = '';
+  for (const rawLine of rawTitle.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) continue;
+    const withoutMetrics = stripLeadingFbMetrics(trimmed);
+    if (!withoutMetrics) continue;
+    if (isGenericFbHeader(withoutMetrics)) continue;
+    cleaned = stripInlineGenericHeader(withoutMetrics).trim();
+    if (cleaned && !isGenericFbHeader(cleaned)) break;
+    cleaned = '';
+  }
+
+  if (!cleaned) return '';
+
+  // 1. Cắt bỏ cụm disclaimer AI / độ tuổi của Facebook từ điểm xuất hiện trở về sau
+  cleaned = cleaned
+    .replace(/\(\s*nội\s*dung\s*giải\s*trí\s*hư\s*cấu[\s\S]*$/i, ' ')
+    .replace(/(?:^|[\s.,;:!?()[\]–—-])nội\s*dung\s*giải\s*trí\s*hư\s*cấu[\s\S]*$/i, ' ')
+    .replace(/\(\s*phù\s*hợp\s*khán\s*giả\s*từ[\s\S]*$/i, ' ')
+    .replace(/(?:^|[\s.,;:!?()[\]–—-])phù\s*hợp\s*khán\s*giả\s*từ[\s\S]*$/i, ' ');
+
+  // 2. Cắt bỏ phần mô tả / tóm tắt cốt truyện phía sau tên phim
+  cleaned = cleaned.replace(
+    /(?:^|[\s.,;:!?()[\]–—-])(?:bộ\s*phim\s*lấy\s*bối\s*cảnh|phim\s*lấy\s*bối\s*cảnh|câu\s*chuyện\s*kể\s*về|nội\s*dung\s*phim|tóm\s*tắt\s*phim|tóm\s*tắt\s*:)[\s\S]*$/i,
+    ' ',
+  );
+
+  // 3. Cắt bỏ hậu tố trạng thái / mùa / tập ở cuối tên phim (lặp tối đa 3 lần cho nhãn xếp chồng như "- Mùa 1-5 (END)")
+  for (let pass = 0; pass < 3; pass += 1) {
+    const before = cleaned;
+    cleaned = cleaned
+      .replace(
+        /\s*\(\s*(?:tiếp|tiep|end|full|hết|het|tập\s*cuối|tap\s*cuoi|vietsub|thuyết\s*minh|16\+|18\+)\s*\)\s*$/i,
+        ' ',
+      )
+      .replace(
+        /\s*[-–—,:•|]?\s*(?:mùa|mua|season|ss|phần|phan|tập|tap|ep|episode|chương|chuong)\s*\.?\s*\d{1,4}(?:(?:\s*[-–—~&+]\s*|\s+(?:đến|den|tới|toi|to)\s+)(?:(?:mùa|mua|season|ss|phần|phan|tập|tap|ep|episode|chương|chuong)\s*\.?\s*)?\d{1,4})?\s*$/iu,
+        ' ',
+      )
+      .replace(/\s*[-–—|•·,]+\s*(?:end|tiếp|tiep|full|vietsub|thuyết\s*minh)\s*$/i, ' ')
+      .replace(/^[\s|–—\-•·,]+|[\s|–—\-•·,]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (cleaned === before) break;
+  }
+
+  if (isInvalidSeriesTitle(cleaned)) {
+    return '';
+  }
+
+  return cleaned.normalize('NFC');
+}
+
+/**
  * Kiểm tra 1 dòng văn bản có phải chỉ là tiêu đề chuyên mục chung của Fanpage không
  * (không phân biệt hoa thường, sau khi cắt bỏ dấu `:`, `-`, `|`, ngoặc vuông/tròn, ký tự trang trí).
  */
@@ -494,9 +620,12 @@ export function parseFacebookItemByRegex(params: {
   });
 
   const cleanIfValid = (raw: string): string => {
-    if (!raw || isGenericFbHeader(raw)) return '';
-    const cleaned = cleanSeriesTitleFromMetadata(raw);
-    return cleaned && !isGenericFbHeader(cleaned) ? cleaned : '';
+    if (!raw || isInvalidSeriesTitle(raw)) return '';
+    const preCleaned = extractCleanSeriesName(raw);
+    if (!preCleaned || isInvalidSeriesTitle(preCleaned)) return '';
+    const cleaned = cleanSeriesTitleFromMetadata(preCleaned);
+    const finalName = cleaned ? extractCleanSeriesName(cleaned) : preCleaned;
+    return finalName && !isInvalidSeriesTitle(finalName) ? finalName : '';
   };
 
   const candidates = [
