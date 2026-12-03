@@ -15,6 +15,11 @@ import {
   Link2,
   RefreshCw,
   GitMerge,
+  Radio,
+  ArrowUpRight,
+  AlertTriangle,
+  Star,
+  Clock,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -22,20 +27,25 @@ import { Input } from '@/components/ui/input';
 import { Switch } from '@/components/ui/switch';
 import {
   FACEBOOK_UNGROUPED_SERIES_TITLE,
+  analyzeSeriesCoverage,
+  formatSeriesRangeBadge,
   groupFacebookVideosIntoSeries,
   parseEpisodeInfo,
 } from '@/lib/series-parser';
-import type {
-  ChannelWithSelection,
-  CinemaVideoItem,
-  UserCategoryItem,
+import {
+  formatRelativeTimeVi,
+  type ChannelWithSelection,
+  type CinemaVideoItem,
+  type UserCategoryItem,
 } from '@/types/workspace';
+import type { UserSeriesStatus } from '@/types/database';
 
 interface FacebookSeriesOrganizerProps {
   open: boolean;
   onClose: () => void;
   facebookVideos: CinemaVideoItem[];
   userCategories: UserCategoryItem[];
+  seriesStatuses?: Record<string, UserSeriesStatus>;
   onOptimisticDelete?: (videoIds: string[]) => () => void;
   onOptimisticPatch?: (
     updates: Array<{
@@ -47,6 +57,7 @@ interface FacebookSeriesOrganizerProps {
       category: string | null;
       channelTitle?: string | null;
       thumbnailUrl: string | null;
+      sourceHubUrl?: string | null;
       mergeWithYoutube: boolean;
     }>,
   ) => () => void;
@@ -67,6 +78,7 @@ interface DraftVideoItem {
   category: string;
   channelTitle: string;
   thumbnailUrl: string;
+  sourceHubUrl: string;
   mergeWithYoutube: boolean;
   deleted: boolean;
 }
@@ -78,6 +90,7 @@ export function FacebookSeriesOrganizer({
   onClose,
   facebookVideos,
   userCategories,
+  seriesStatuses = {},
   onOptimisticDelete,
   onOptimisticPatch,
   onSaved,
@@ -85,6 +98,8 @@ export function FacebookSeriesOrganizer({
   const [drafts, setDrafts] = useState<DraftVideoItem[]>([]);
   const [customSeriesList, setCustomSeriesList] = useState<string[]>([]);
   const [selectedSeries, setSelectedSeries] = useState<string>('');
+  const [showRadarPanel, setShowRadarPanel] = useState(false);
+  const [radarNowMs] = useState(() => Date.now());
   const [isCreatingNew, setIsCreatingNew] = useState(false);
   const [isMergingSeries, setIsMergingSeries] = useState(false);
   const [mergeTargetSeries, setMergeTargetSeries] = useState('');
@@ -100,6 +115,9 @@ export function FacebookSeriesOrganizer({
     const result: DraftVideoItem[] = [];
     for (const group of groups) {
       const sortedAsc = [...group.episodes].reverse();
+      const groupHubUrl =
+        sortedAsc.find((e) => e.video.source_hub_url?.trim())?.video
+          .source_hub_url?.trim() || '';
       sortedAsc.forEach((ep, idx) => {
         const v = ep.video;
         const parsedEp = parseEpisodeInfo(v.title, v.episode_number);
@@ -131,6 +149,7 @@ export function FacebookSeriesOrganizer({
                 : '',
           thumbnailUrl:
             v.thumbnail_url?.trim() || group.coverThumbnailUrl?.trim() || '',
+          sourceHubUrl: v.source_hub_url?.trim() || groupHubUrl,
           mergeWithYoutube: v.merge_with_youtube === true,
           deleted: false,
         });
@@ -138,6 +157,53 @@ export function FacebookSeriesOrganizer({
     }
     return result;
   };
+
+  // Danh sách Radar Tập Mới: ưu tiên các bộ đang Theo dõi (hoặc toàn bộ nếu chưa bấm theo dõi bộ nào),
+  // sắp xếp bộ LÂU NGÀY CHƯA CẬP NHẬT NHẤT lên đầu kèm cảnh báo quá 48h & khuyết tập.
+  const radarItems = useMemo(() => {
+    const groups = groupFacebookVideosIntoSeries(facebookVideos);
+    const followedGroups = groups.filter(
+      (g) => seriesStatuses[g.seriesKey] === 'following',
+    );
+    const sourceList = followedGroups.length > 0 ? followedGroups : groups;
+    const nowMs = radarNowMs;
+    const FORTY_EIGHT_HOURS = 48 * 60 * 60 * 1000;
+
+    return sourceList
+      .map((g) => {
+        const lastUpdatedMs = new Date(g.latestPublishedAt).getTime();
+        const isStale48h =
+          Number.isFinite(lastUpdatedMs) &&
+          nowMs - lastUpdatedMs > FORTY_EIGHT_HOURS;
+        const coverage = analyzeSeriesCoverage(
+          g.seriesTitle,
+          g.episodes.map((e) => ({
+            episodeLabel: e.video.episode_label || e.episodeLabel,
+            episodeNumber: e.video.episode_number,
+          })),
+        );
+        const hubUrl =
+          g.episodes.find((e) => e.video.source_hub_url?.trim())?.video
+            .source_hub_url?.trim() ||
+          g.latestEpisode.video.external_url ||
+          null;
+
+        return {
+          seriesKey: g.seriesKey,
+          seriesTitle: g.seriesTitle,
+          isFollowed: seriesStatuses[g.seriesKey] === 'following',
+          rangeBadge: formatSeriesRangeBadge(g),
+          totalEpisodes: g.totalEpisodes,
+          latestPublishedAt: g.latestPublishedAt,
+          lastUpdatedMs: Number.isFinite(lastUpdatedMs) ? lastUpdatedMs : 0,
+          isStale48h,
+          missingNumbers: coverage.missingNumbers,
+          unitLabel: coverage.unitLabel,
+          hubUrl,
+        };
+      })
+      .sort((a, b) => a.lastUpdatedMs - b.lastUpdatedMs);
+  }, [facebookVideos, seriesStatuses, radarNowMs]);
 
   useEffect(() => {
     if (!open) return;
@@ -205,6 +271,7 @@ export function FacebookSeriesOrganizer({
   const activeCategory = activeSeriesVideos[0]?.category ?? '';
   const activeChannelTitle = activeSeriesVideos[0]?.channelTitle ?? '';
   const activeThumbnail = activeSeriesVideos[0]?.thumbnailUrl ?? '';
+  const activeSourceHubUrl = activeSeriesVideos[0]?.sourceHubUrl ?? '';
   const activeMergeWithYoutube =
     activeSeriesVideos.length > 0 &&
     activeSeriesVideos.every((v) => v.mergeWithYoutube);
@@ -246,6 +313,16 @@ export function FacebookSeriesOrganizer({
       prev.map((d) =>
         d.seriesName === activeSeriesName
           ? { ...d, thumbnailUrl: nextThumb }
+          : d,
+      ),
+    );
+  };
+
+  const handleSeriesSourceHubUrlChange = (nextHubUrl: string) => {
+    ensureDraftsInitialized((prev) =>
+      prev.map((d) =>
+        d.seriesName === activeSeriesName
+          ? { ...d, sourceHubUrl: nextHubUrl }
           : d,
       ),
     );
@@ -432,6 +509,7 @@ export function FacebookSeriesOrganizer({
         category: d.category || null,
         channelTitle: d.channelTitle.trim() || null,
         thumbnailUrl: d.thumbnailUrl || null,
+        sourceHubUrl: d.sourceHubUrl.trim() || null,
         mergeWithYoutube: d.mergeWithYoutube,
       }));
 
@@ -452,6 +530,7 @@ export function FacebookSeriesOrganizer({
         category: string | null;
         channelTitle: string | null;
         thumbnailUrl: string | null;
+        sourceHubUrl: string | null;
         mergeWithYoutube: boolean;
       }
     >();
@@ -468,6 +547,7 @@ export function FacebookSeriesOrganizer({
           category: u.category,
           channelTitle: u.channelTitle,
           thumbnailUrl: u.thumbnailUrl,
+          sourceHubUrl: u.sourceHubUrl,
           mergeWithYoutube: u.mergeWithYoutube,
         });
       } else {
@@ -583,7 +663,23 @@ export function FacebookSeriesOrganizer({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setShowRadarPanel((prev) => !prev)}
+              disabled={radarItems.length === 0}
+              title="Radar Tập Mới: theo dõi các bộ lâu ngày chưa cập nhật & mở nhanh Fanpage check tập mới"
+              className={`h-9 rounded-xl border px-3 text-xs font-medium cursor-pointer ${
+                showRadarPanel
+                  ? 'border-amber-500/55 bg-amber-500/15 text-amber-500 dark:text-amber-300'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-primary)] hover:bg-[var(--bg-elevated)]'
+              }`}
+            >
+              <Radio className="mr-1.5 size-3.5 text-amber-500" />
+              <span>Radar Tập Mới ({radarItems.length})</span>
+            </Button>
+
             <Button
               type="button"
               variant="outline"
@@ -624,6 +720,103 @@ export function FacebookSeriesOrganizer({
             </button>
           </div>
         </header>
+
+        {/* Bảng Radar Tập Mới (xếp bộ lâu ngày chưa cập nhật nhất lên đầu) */}
+        {showRadarPanel && radarItems.length > 0 && (
+          <div className="border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/80 px-5 py-3">
+            <div className="mb-2 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-xs font-semibold text-[var(--text-primary)]">
+                <Radio className="size-3.5 text-amber-500" />
+                <span>
+                  Radar Tập Mới — Bộ lâu chưa cập nhật nhất xếp lên đầu
+                </span>
+              </div>
+              <span className="text-[11px] text-[var(--text-secondary)]">
+                Tô cam khi quá 48 giờ chưa kiểm tra
+              </span>
+            </div>
+
+            <div className="flex max-h-48 flex-col gap-1.5 overflow-y-auto pr-1">
+              {radarItems.map((item) => (
+                <div
+                  key={item.seriesKey}
+                  className={`flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs ${
+                    item.isStale48h
+                      ? 'border-amber-500/45 bg-amber-500/10'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-surface)]'
+                  }`}
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {item.isFollowed && (
+                        <Star className="size-3.5 shrink-0 fill-amber-400 text-amber-400" />
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedSeries(item.seriesTitle);
+                          setShowRadarPanel(false);
+                        }}
+                        className="truncate font-semibold text-[var(--text-primary)] hover:text-[var(--accent-primary)] cursor-pointer"
+                      >
+                        {item.seriesTitle}
+                      </button>
+                      <span className="rounded bg-[var(--bg-elevated)] px-1.5 py-0.5 text-[10px] font-medium tabular-nums text-[var(--text-secondary)]">
+                        {item.rangeBadge} ({item.totalEpisodes} tập)
+                      </span>
+                      <span
+                        className={`inline-flex items-center gap-1 text-[11px] font-medium ${
+                          item.isStale48h
+                            ? 'text-amber-600 dark:text-amber-300'
+                            : 'text-[var(--text-secondary)]'
+                        }`}
+                      >
+                        <Clock className="size-3" />
+                        <span>
+                          Cập nhật {formatRelativeTimeVi(item.latestPublishedAt)}
+                        </span>
+                      </span>
+                    </div>
+
+                    {item.missingNumbers.length > 0 && (
+                      <div className="mt-1 flex items-center gap-1 text-[11px] font-medium text-amber-600 dark:text-amber-300">
+                        <AlertTriangle className="size-3 shrink-0" />
+                        <span>
+                          Khuyết {item.unitLabel}{' '}
+                          {item.missingNumbers.slice(0, 8).join(', ')}
+                          {item.missingNumbers.length > 8 ? '...' : ''}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {item.hubUrl ? (
+                    <a
+                      href={item.hubUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg bg-blue-600 px-2.5 text-[11px] font-semibold text-white transition-colors hover:bg-blue-500"
+                    >
+                      <ArrowUpRight className="size-3.5" />
+                      <span>Mở Fanpage check tập mới</span>
+                    </a>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSelectedSeries(item.seriesTitle);
+                        setShowRadarPanel(false);
+                      }}
+                      className="inline-flex h-7 shrink-0 items-center gap-1 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 text-[11px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <span>Gắn link Fanpage</span>
+                    </button>
+                  )}
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
 
         {/* Thân 2 cột: Trái (Danh sách Bộ phim FB) | Phải (Cấu hình Bộ & Danh sách Tập) */}
         <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-12">
@@ -872,7 +1065,7 @@ export function FacebookSeriesOrganizer({
                     />
                   </div>
 
-                  <div className="sm:col-span-12">
+                  <div className="sm:col-span-6">
                     <label className="mb-1 flex items-center gap-1 text-[11px] font-medium text-[var(--text-secondary)]">
                       <ImageIcon className="size-3" />
                       <span>URL ảnh bìa (tùy chọn)</span>
@@ -883,6 +1076,21 @@ export function FacebookSeriesOrganizer({
                         handleSeriesThumbnailChange(e.target.value)
                       }
                       placeholder="https://..."
+                      className="h-8 rounded-lg border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-primary)]"
+                    />
+                  </div>
+
+                  <div className="sm:col-span-6">
+                    <label className="mb-1 flex items-center gap-1 text-[11px] font-medium text-[var(--text-secondary)]">
+                      <Link2 className="size-3" />
+                      <span>Link Fanpage / Bài tổng hợp (Radar tập mới)</span>
+                    </label>
+                    <Input
+                      value={activeSourceHubUrl}
+                      onChange={(e) =>
+                        handleSeriesSourceHubUrlChange(e.target.value)
+                      }
+                      placeholder="https://www.facebook.com/fanpage/reels..."
                       className="h-8 rounded-lg border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-primary)]"
                     />
                   </div>

@@ -13,6 +13,7 @@ import {
   extractFanpageNameFromOgTitle,
   normalizeFacebookVideoUrl,
   parseFacebookDurationSeconds,
+  planSmartDeltaFacebookRows,
   sanitizeFacebookAuthorName,
 } from '@/app/api/videos/import-facebook/route';
 import {
@@ -844,6 +845,75 @@ describe('AniSub Facebook Cinema — Automated Test Suite', () => {
       expect(groups).toHaveLength(3);
       const counts = groups.map((g) => g.totalEpisodes).sort((a, b) => a - b);
       expect(counts).toEqual([1, 32, 40]);
+    });
+  });
+
+  // =========================================================================
+  // 9. Test Smart Delta Sync (38 tập gồm 36 cũ + 2 mới -> không ghi đè tập cũ, kế thừa Phim AI + Mễ Lạc Review)
+  // =========================================================================
+  describe('9. Smart Delta Sync (Không ghi đè tập cũ & Tự động kế thừa metadata cho tập mới)', () => {
+    it('import 38 tập (36 tập đã có với Phim AI + Mễ Lạc Review): giữ nguyên 36 tập cũ và 2 tập mới tự động nhận đúng Phim AI + Mễ Lạc Review + source_hub_url', () => {
+      const seriesTitle = 'Thái Huyền Thai Châu Truyện';
+      const existing36 = Array.from({ length: 36 }, (_, i) => ({
+        video_id: `fb_delta_${i + 1}`,
+        series_name: seriesTitle,
+        detected_genre: 'Phim AI',
+        channel_id: 'fb_page_me_lac_review',
+        episode_label: `Mùa ${i + 1}`,
+        episode_number: i + 1,
+        thumbnail_url: 'https://scontent.xx.fbcdn.net/thai-huyen-cover.jpg',
+        source_hub_url: 'https://www.facebook.com/melacreview/reels',
+      }));
+
+      const incoming38 = Array.from({ length: 38 }, (_, i) => ({
+        videoId: `fb_delta_${i + 1}`,
+        unifiedSeriesTitle: seriesTitle,
+        unifiedSeriesSlug: 'thai huyen thai chau truyen',
+        episodeLabel: `Mùa ${i + 1}`,
+        episodeNumber: i + 1,
+        userPrefix: '',
+        thumbnailUrl: null,
+        ogDescription: null,
+        finalUrl: `https://www.facebook.com/reel/${5000 + i + 1}`,
+        durationSeconds: 0,
+      }));
+
+      const plan = planSmartDeltaFacebookRows({
+        incoming: incoming38,
+        existingRows: existing36,
+        fallbackChannelId: 'fb_import_default',
+        fallbackGenre: null,
+        fallbackPlaylistId: null,
+        fallbackYoutubeThumb: null,
+        thumbBySeriesSlug: new Map(),
+        sourceHubUrl: 'https://www.facebook.com/melacreview/reels',
+        resolvedUserId: 'admin-1',
+        mergeWithYoutube: false,
+        nowIso: '2026-12-03T14:00:00.000Z',
+        baseTimeMs: Date.now(),
+      });
+
+      // 36 tập cũ được giữ nguyên 100%, không nằm trong newRowsToInsert
+      expect(plan.preservedExistingIds).toHaveLength(36);
+      // Chỉ có đúng 2 tập mới (Mùa 37 & Mùa 38) được chèn vào DB
+      expect(plan.newRowsToInsert).toHaveLength(2);
+      expect(plan.newRowsToInsert.map((r) => r.video_id)).toEqual([
+        'fb_delta_37',
+        'fb_delta_38',
+      ]);
+
+      // Cả 2 tập mới tự động kế thừa Phim AI, Mễ Lạc Review (fb_page_me_lac_review), thumbnail_url & source_hub_url
+      for (const row of plan.newRowsToInsert) {
+        expect(row.series_name).toBe(seriesTitle);
+        expect(row.detected_genre).toBe('Phim AI');
+        expect(row.channel_id).toBe('fb_page_me_lac_review');
+        expect(row.thumbnail_url).toBe(
+          'https://scontent.xx.fbcdn.net/thai-huyen-cover.jpg',
+        );
+        expect(row.source_hub_url).toBe(
+          'https://www.facebook.com/melacreview/reels',
+        );
+      }
     });
   });
 });

@@ -360,6 +360,7 @@ export function UnifiedCinemaWorkspace({
         durationText?: string;
       }> = [];
       let targetSeriesTitle: string | undefined;
+      let sourcePageUrl: string | undefined;
 
       if (isClipboardQuery || hash.startsWith('#fb_import_clipboard=')) {
         try {
@@ -373,7 +374,11 @@ export function UnifiedCinemaWorkspace({
               .slice(prefixIdx + 'ANISUB_FB_IMPORT:'.length)
               .trim();
             const parsed = JSON.parse(jsonStr) as
-              | { items?: typeof items; targetSeriesTitle?: string }
+              | {
+                  items?: typeof items;
+                  targetSeriesTitle?: string;
+                  sourcePageUrl?: string;
+                }
               | typeof items;
             if (Array.isArray(parsed)) {
               items = parsed;
@@ -382,6 +387,9 @@ export function UnifiedCinemaWorkspace({
               if (typeof parsed.targetSeriesTitle === 'string') {
                 targetSeriesTitle =
                   parsed.targetSeriesTitle.trim() || undefined;
+              }
+              if (typeof parsed.sourcePageUrl === 'string') {
+                sourcePageUrl = parsed.sourcePageUrl.trim() || undefined;
               }
             }
           }
@@ -462,7 +470,7 @@ export function UnifiedCinemaWorkspace({
         const res = await fetch('/api/videos/import-facebook', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ items, targetSeriesTitle }),
+          body: JSON.stringify({ items, targetSeriesTitle, sourcePageUrl }),
         });
         const payload = (await res.json().catch(() => ({}))) as {
           importedCount?: number;
@@ -3583,6 +3591,7 @@ export function UnifiedCinemaWorkspace({
         onClose={() => setIsFbOrganizerOpen(false)}
         facebookVideos={facebookVideos}
         userCategories={userCategories}
+        seriesStatuses={seriesStatuses}
         onOptimisticDelete={(videoIds) => {
           const prevVideos = allVideos;
           const prevQueue = watchQueue;
@@ -3623,6 +3632,10 @@ export function UnifiedCinemaWorkspace({
                     ? u.channelTitle.trim()
                     : v.channel_title,
                 thumbnail_url: u.thumbnailUrl ?? v.thumbnail_url,
+                source_hub_url:
+                  u.sourceHubUrl !== undefined
+                    ? u.sourceHubUrl
+                    : v.source_hub_url,
                 merge_with_youtube: u.mergeWithYoutube,
               };
             }),

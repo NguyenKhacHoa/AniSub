@@ -82,6 +82,7 @@ interface RawVideoRow {
   scheduled_start_at?: string | null;
   source_platform?: 'youtube' | 'facebook' | null;
   external_url?: string | null;
+  source_hub_url?: string | null;
   imported_by_user_id?: string | null;
   merge_with_youtube?: boolean | null;
   created_at: string;
@@ -119,6 +120,7 @@ const DESIRED_VIDEO_COLUMNS = [
   'scheduled_start_at',
   'source_platform',
   'external_url',
+  'source_hub_url',
   'imported_by_user_id',
   'merge_with_youtube',
   'created_at',
@@ -723,6 +725,7 @@ export async function loadWorkspaceDataForUser(
         scheduled_start_at: v.scheduled_start_at ?? null,
         source_platform: v.source_platform === 'facebook' ? 'facebook' : 'youtube',
         external_url: v.external_url ?? null,
+        source_hub_url: v.source_hub_url ?? null,
         imported_by_user_id: v.imported_by_user_id ?? null,
         merge_with_youtube: v.merge_with_youtube === true,
         episode_label: v.episode_label ?? null,
@@ -828,6 +831,7 @@ export async function loadPublicFacebookCatalogForGuest(): Promise<LoadedWorkspa
       scheduled_start_at: v.scheduled_start_at ?? null,
       source_platform: 'facebook',
       external_url: v.external_url ?? null,
+      source_hub_url: v.source_hub_url ?? null,
       imported_by_user_id: v.imported_by_user_id ?? null,
       merge_with_youtube: false,
       episode_label: v.episode_label ?? null,

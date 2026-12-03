@@ -234,8 +234,170 @@ export function normalizeFacebookVideoUrl(rawUrl: string): {
   };
 }
 
+export interface ExistingFacebookDbRow {
+  video_id: string;
+  series_name: string | null;
+  detected_genre?: string | null;
+  channel_id?: string | null;
+  episode_label?: string | null;
+  episode_number: number | null;
+  thumbnail_url?: string | null;
+  source_hub_url?: string | null;
+}
+
+export interface DeltaIncomingEpisode {
+  videoId: string;
+  unifiedSeriesTitle: string;
+  unifiedSeriesSlug: string;
+  episodeLabel: string;
+  episodeNumber: number | null;
+  userPrefix: string;
+  thumbnailUrl: string | null;
+  ogDescription: string | null;
+  finalUrl: string;
+  durationSeconds: number;
+}
+
 /**
- * POST /api/videos/import-facebook — Nhập hàng loạt link video Facebook với tự động bóc OG Metadata + gom bộ thông minh.
+ * SMART DELTA SYNC:
+ * - Tập đã có sẵn trong DB (`existingByVideoId.has(videoId)`): GIỮ NGUYÊN 100% metadata Admin đã chỉnh
+ *   (`series_name`, `detected_genre`, `channel_id`, `episode_label`, `thumbnail_url`), KHÔNG ghi đè.
+ * - Tập mới chưa có trong DB: tự động kế thừa `series_name`, `detected_genre`, `channel_id`, `thumbnail_url`
+ *   và `source_hub_url` từ các tập sẵn có của cùng bộ phim đó.
+ */
+export function planSmartDeltaFacebookRows(params: {
+  incoming: DeltaIncomingEpisode[];
+  existingRows: ExistingFacebookDbRow[];
+  fallbackChannelId: string;
+  fallbackGenre: string | null;
+  fallbackPlaylistId: string | null;
+  fallbackYoutubeThumb: string | null;
+  thumbBySeriesSlug: Map<string, string>;
+  sourceHubUrl: string | null;
+  resolvedUserId: string;
+  mergeWithYoutube: boolean;
+  nowIso: string;
+  baseTimeMs: number;
+}): {
+  newRowsToInsert: Array<Record<string, unknown>>;
+  preservedExistingIds: string[];
+  newSeriesNames: string[];
+} {
+  const existingByVideoId = new Map<string, ExistingFacebookDbRow>();
+  const seriesDefaultsBySlug = new Map<
+    string,
+    {
+      seriesName: string;
+      detectedGenre: string | null;
+      channelId: string | null;
+      thumbnailUrl: string | null;
+      sourceHubUrl: string | null;
+    }
+  >();
+
+  for (const row of params.existingRows) {
+    existingByVideoId.set(row.video_id, row);
+    const sName = (row.series_name || '').trim();
+    if (!sName) continue;
+    const slug = normalizeSeriesSlug(sName);
+    if (!slug) continue;
+
+    const cleanGenre =
+      row.detected_genre && row.detected_genre.toLowerCase() !== 'chung'
+        ? row.detected_genre.trim()
+        : null;
+    const cleanChannel = row.channel_id?.trim() || null;
+    const cleanThumb = row.thumbnail_url?.trim() || null;
+    const cleanHub = row.source_hub_url?.trim() || null;
+
+    const cur = seriesDefaultsBySlug.get(slug);
+    if (!cur) {
+      seriesDefaultsBySlug.set(slug, {
+        seriesName: sName,
+        detectedGenre: cleanGenre,
+        channelId: cleanChannel,
+        thumbnailUrl: cleanThumb,
+        sourceHubUrl: cleanHub,
+      });
+    } else {
+      if (!cur.detectedGenre && cleanGenre) cur.detectedGenre = cleanGenre;
+      if (!cur.channelId && cleanChannel) cur.channelId = cleanChannel;
+      if (!cur.thumbnailUrl && cleanThumb) cur.thumbnailUrl = cleanThumb;
+      if (!cur.sourceHubUrl && cleanHub) cur.sourceHubUrl = cleanHub;
+    }
+  }
+
+  const preservedExistingIds: string[] = [];
+  const newRowsToInsert: Array<Record<string, unknown>> = [];
+  const newSeriesNameSet = new Set<string>();
+
+  params.incoming.forEach((entry, idx) => {
+    if (existingByVideoId.has(entry.videoId)) {
+      preservedExistingIds.push(entry.videoId);
+      return;
+    }
+
+    const inherited = seriesDefaultsBySlug.get(entry.unifiedSeriesSlug);
+    const effectiveSeriesName =
+      inherited?.seriesName || entry.unifiedSeriesTitle;
+    const effectiveGenre = inherited?.detectedGenre || params.fallbackGenre || null;
+    const effectiveChannelId =
+      inherited?.channelId || params.fallbackChannelId;
+    const effectiveThumb =
+      entry.thumbnailUrl ||
+      inherited?.thumbnailUrl ||
+      params.thumbBySeriesSlug.get(entry.unifiedSeriesSlug) ||
+      params.fallbackYoutubeThumb ||
+      null;
+    const effectiveHubUrl =
+      params.sourceHubUrl || inherited?.sourceHubUrl || null;
+
+    const persistedLabel =
+      entry.episodeLabel || `Tập ${entry.episodeNumber ?? idx + 1}`;
+    const displayTitle = entry.episodeLabel
+      ? `${effectiveSeriesName} — ${entry.episodeLabel}`
+      : entry.userPrefix &&
+          cleanSeriesTitleFromMetadata(entry.userPrefix).length >= 3
+        ? entry.userPrefix
+        : `${effectiveSeriesName} — Tập ${entry.episodeNumber ?? idx + 1}`;
+
+    newSeriesNameSet.add(effectiveSeriesName);
+
+    newRowsToInsert.push({
+      video_id: entry.videoId,
+      channel_id: effectiveChannelId,
+      title: displayTitle,
+      description: entry.ogDescription || `Nguồn Facebook: ${entry.finalUrl}`,
+      thumbnail_url: effectiveThumb,
+      published_at: new Date(params.baseTimeMs + idx * 1000).toISOString(),
+      duration_seconds: entry.durationSeconds || 0,
+      is_short: false,
+      video_type: 'episode',
+      detected_genre: effectiveGenre,
+      series_name: effectiveSeriesName,
+      episode_number: entry.episodeNumber ?? idx + 1,
+      episode_label: persistedLabel,
+      playlist_position: entry.episodeNumber ?? idx + 1,
+      youtube_playlist_id: params.fallbackPlaylistId,
+      is_manual_tag: Boolean(effectiveGenre),
+      source_platform: 'facebook',
+      external_url: entry.finalUrl,
+      source_hub_url: effectiveHubUrl,
+      imported_by_user_id: params.resolvedUserId,
+      merge_with_youtube: params.mergeWithYoutube,
+      created_at: params.nowIso,
+    });
+  });
+
+  return {
+    newRowsToInsert,
+    preservedExistingIds,
+    newSeriesNames: Array.from(newSeriesNameSet),
+  };
+}
+
+/**
+ * POST /api/videos/import-facebook — Nhập hàng loạt link video Facebook với Smart Delta Sync + tự động bóc OG Metadata + gom bộ thông minh.
  */
 export async function POST(request: Request) {
   let body: {
@@ -243,6 +405,7 @@ export async function POST(request: Request) {
     targetSeriesTitle?: string;
     targetChannelId?: string;
     category?: string;
+    sourcePageUrl?: string;
     userId?: string;
   };
 
@@ -445,23 +608,30 @@ export async function POST(request: Request) {
 
   const admin = createAdminClient();
 
-  // Tải danh sách phim Facebook hiện có của user trong DB để so khớp tiền tố thông minh, kế thừa ảnh bìa & tính báo cáo độ phủ
-  const { data: existingFbRowsRaw } = await admin
+  // Tải danh sách phim Facebook hiện có của user trong DB để Smart Delta Sync (giữ nguyên metadata cũ, kế thừa cho tập mới) & tính báo cáo độ phủ
+  let existingFbRows: ExistingFacebookDbRow[] = [];
+  const withHubRes = await admin
     .from('videos')
     .select(
-      'video_id, series_name, episode_label, episode_number, thumbnail_url',
+      'video_id, series_name, detected_genre, channel_id, episode_label, episode_number, thumbnail_url, source_hub_url',
     )
     .eq('source_platform', 'facebook')
     .eq('imported_by_user_id', resolvedUserId)
     .limit(2000);
 
-  const existingFbRows = (existingFbRowsRaw ?? []) as Array<{
-    video_id: string;
-    series_name: string | null;
-    episode_label: string | null;
-    episode_number: number | null;
-    thumbnail_url?: string | null;
-  }>;
+  if (!withHubRes.error) {
+    existingFbRows = (withHubRes.data ?? []) as unknown as ExistingFacebookDbRow[];
+  } else {
+    const fallbackRes = await admin
+      .from('videos')
+      .select(
+        'video_id, series_name, detected_genre, channel_id, episode_label, episode_number, thumbnail_url',
+      )
+      .eq('source_platform', 'facebook')
+      .eq('imported_by_user_id', resolvedUserId)
+      .limit(2000);
+    existingFbRows = (fallbackRes.data ?? []) as unknown as ExistingFacebookDbRow[];
+  }
 
   const existingSeriesTitles = Array.from(
     new Set(
@@ -663,56 +833,37 @@ export async function POST(request: Request) {
 
   const nowIso = new Date().toISOString();
   const baseTimeMs = Date.now();
+  const cleanSourceHubUrl =
+    typeof body.sourcePageUrl === 'string' &&
+    /^https?:\/\//i.test(body.sourcePageUrl.trim())
+      ? body.sourcePageUrl.trim()
+      : null;
 
-  const rowsToUpsert: Array<Record<string, unknown>> = sortedResolved.map(
-    (entry, idx) => {
-      const coverThumb =
-        entry.thumbnailUrl ||
-        thumbBySeriesSlug.get(entry.unifiedSeriesSlug) ||
-        matchedYoutubeThumb ||
-        null;
+  // SMART DELTA SYNC: chỉ chèn tập mới (tự động kế thừa series_name, detected_genre, channel_id, thumbnail_url, source_hub_url từ tập cũ cùng bộ),
+  // giữ nguyên 100% metadata Admin đã chỉnh tay trên các tập đã tồn tại trong DB!
+  const deltaPlan = planSmartDeltaFacebookRows({
+    incoming: sortedResolved,
+    existingRows: existingFbRows,
+    fallbackChannelId: targetChannelId!,
+    fallbackGenre: matchedGenre || null,
+    fallbackPlaylistId: matchedPlaylistId,
+    fallbackYoutubeThumb: matchedYoutubeThumb,
+    thumbBySeriesSlug,
+    sourceHubUrl: cleanSourceHubUrl,
+    resolvedUserId,
+    mergeWithYoutube: Boolean(optionalTargetSeries && matchedPlaylistId),
+    nowIso,
+    baseTimeMs,
+  });
 
-      const displayTitle = entry.episodeLabel
-        ? `${entry.unifiedSeriesTitle} — ${entry.episodeLabel}`
-        : entry.userPrefix &&
-            cleanSeriesTitleFromMetadata(entry.userPrefix).length >= 3
-          ? entry.userPrefix
-          : `${entry.unifiedSeriesTitle} — Tập ${entry.episodeNumber ?? idx + 1}`;
-
-      const persistedLabel =
-        entry.episodeLabel || `Tập ${entry.episodeNumber ?? idx + 1}`;
-
-      return {
-        video_id: entry.videoId,
-        channel_id: targetChannelId!,
-        title: displayTitle,
-        description:
-          entry.ogDescription || `Nguồn Facebook: ${entry.finalUrl}`,
-        thumbnail_url: coverThumb,
-        published_at: new Date(baseTimeMs + idx * 1000).toISOString(),
-        duration_seconds: entry.durationSeconds || 0,
-        is_short: false,
-        video_type: 'episode',
-        detected_genre: matchedGenre || null,
-        series_name: entry.unifiedSeriesTitle,
-        episode_number: entry.episodeNumber ?? idx + 1,
-        episode_label: persistedLabel,
-        playlist_position: entry.episodeNumber ?? idx + 1,
-        youtube_playlist_id: matchedPlaylistId,
-        is_manual_tag: Boolean(matchedGenre),
-        source_platform: 'facebook',
-        external_url: entry.finalUrl,
-        imported_by_user_id: resolvedUserId,
-        merge_with_youtube: Boolean(optionalTargetSeries && matchedPlaylistId),
-        created_at: nowIso,
-      };
-    },
-  );
+  const rowsToUpsert = deltaPlan.newRowsToInsert;
+  const preservedExistingIds = deltaPlan.preservedExistingIds;
+  const preservedIdSet = new Set(preservedExistingIds);
 
   // UPSERT an toàn + BẮT BUỘC kiểm tra dữ liệu thực sự đã lưu trong Supabase qua .select()
   let warning: string | null = null;
   const droppedCols = new Set<string>();
-  let upsertOk = false;
+  let upsertOk = rowsToUpsert.length === 0;
   let lastErrorMsg = '';
   let savedRows: Array<{
     video_id: string;
@@ -721,46 +872,48 @@ export async function POST(request: Request) {
     episode_number?: number | null;
   }> = [];
 
-  for (let attempt = 0; attempt < 6; attempt += 1) {
-    const cleanRows = rowsToUpsert.map((row) => {
-      const copy: Record<string, unknown> = {};
-      for (const [k, v] of Object.entries(row)) {
-        if (!droppedCols.has(k)) copy[k] = v;
+  if (rowsToUpsert.length > 0) {
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const cleanRows = rowsToUpsert.map((row) => {
+        const copy: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(row)) {
+          if (!droppedCols.has(k)) copy[k] = v;
+        }
+        return copy;
+      });
+
+      const selectCols = ['video_id', 'series_name', 'episode_number']
+        .concat(droppedCols.has('episode_label') ? [] : ['episode_label'])
+        .join(', ');
+
+      const res = await admin
+        .from('videos')
+        .upsert(cleanRows as never, { onConflict: 'video_id' })
+        .select(selectCols);
+
+      if (!res.error) {
+        upsertOk = true;
+        savedRows = (res.data ?? []) as unknown as typeof savedRows;
+        break;
       }
-      return copy;
-    });
 
-    const selectCols = ['video_id', 'series_name', 'episode_number']
-      .concat(droppedCols.has('episode_label') ? [] : ['episode_label'])
-      .join(', ');
+      lastErrorMsg = res.error.message;
+      const colMatch =
+        res.error.message.match(
+          /column\s+(?:[a-zA-Z0-9_]+\.)?([a-zA-Z0-9_]+)\s+does\s+not\s+exist/i,
+        ) ||
+        res.error.message.match(
+          /Could not find the\s+['"]([a-zA-Z0-9_]+)['"]\s+column/i,
+        );
 
-    const res = await admin
-      .from('videos')
-      .upsert(cleanRows as never, { onConflict: 'video_id' })
-      .select(selectCols);
-
-    if (!res.error) {
-      upsertOk = true;
-      savedRows = (res.data ?? []) as unknown as typeof savedRows;
+      if (colMatch?.[1] && !droppedCols.has(colMatch[1])) {
+        droppedCols.add(colMatch[1]);
+        warning =
+          'Bảng videos trên Supabase chưa có đủ cột mở rộng Facebook. Vui lòng chạy lệnh SQL ALTER TABLE videos.';
+        continue;
+      }
       break;
     }
-
-    lastErrorMsg = res.error.message;
-    const colMatch =
-      res.error.message.match(
-        /column\s+(?:[a-zA-Z0-9_]+\.)?([a-zA-Z0-9_]+)\s+does\s+not\s+exist/i,
-      ) ||
-      res.error.message.match(
-        /Could not find the\s+['"]([a-zA-Z0-9_]+)['"]\s+column/i,
-      );
-
-    if (colMatch?.[1] && !droppedCols.has(colMatch[1])) {
-      droppedCols.add(colMatch[1]);
-      warning =
-        'Bảng videos trên Supabase chưa có đủ cột mở rộng Facebook. Vui lòng chạy lệnh SQL ALTER TABLE videos.';
-      continue;
-    }
-    break;
   }
 
   if (!upsertOk) {
@@ -774,10 +927,11 @@ export async function POST(request: Request) {
     );
   }
 
-  // Đối chiếu từng bản ghi đã lưu thành công trong DB (tuyệt đối không báo lưu thành công ảo)
+  // Đối chiếu từng bản ghi mới đã lưu thành công trong DB (bỏ qua các tập cũ đã được Smart Delta Sync giữ nguyên)
   const savedIdSet = new Set(savedRows.map((r) => r.video_id));
   const failedUrlSet = new Set(failedLinks.map((f) => f.url));
   for (const entry of sortedResolved) {
+    if (preservedIdSet.has(entry.videoId)) continue;
     if (!savedIdSet.has(entry.videoId) && !failedUrlSet.has(entry.canonicalUrl)) {
       failedLinks.push({
         url: entry.canonicalUrl,
@@ -788,10 +942,15 @@ export async function POST(request: Request) {
   }
 
   const actuallySavedCount = savedRows.length;
+  const skippedExistingCount = preservedExistingIds.length;
 
   // Xây dựng báo cáo độ phủ (Phát hiện trùng nhãn & khuyết mùa/tập) cho từng bộ phim bị ảnh hưởng
   const uniqueSeriesNames = Array.from(
-    new Set(sortedResolved.map((r) => r.unifiedSeriesTitle)),
+    new Set(
+      deltaPlan.newSeriesNames.length > 0
+        ? deltaPlan.newSeriesNames
+        : sortedResolved.map((r) => r.unifiedSeriesTitle),
+    ),
   );
 
   const seriesReports: SeriesCoverageReport[] = uniqueSeriesNames.map(
@@ -808,7 +967,7 @@ export async function POST(request: Request) {
           normalizeSeriesSlug(existing.series_name) === targetSlug
         ) {
           mergedByVideoId.set(existing.video_id, {
-            episodeLabel: existing.episode_label,
+            episodeLabel: existing.episode_label ?? null,
             episodeNumber: existing.episode_number,
           });
         }
@@ -835,6 +994,8 @@ export async function POST(request: Request) {
   const report = {
     totalSubmitted,
     importedCount: actuallySavedCount,
+    newEpisodesCount: actuallySavedCount,
+    skippedExistingCount,
     primarySeriesTitle: primaryReport?.seriesTitle ?? uniqueSeriesNames[0] ?? null,
     unitLabel: primaryReport?.unitLabel ?? ('Mùa' as const),
     failedLinks,
@@ -843,19 +1004,23 @@ export async function POST(request: Request) {
     seriesReports,
   };
 
-  // Tạo câu tóm tắt trực quan cho người dùng
+  // Tạo câu tóm tắt trực quan cho Smart Delta Sync
   const firstEpLabel = sortedResolved[0]?.episodeLabel || `Tập 1`;
   const lastEpLabel =
     sortedResolved[sortedResolved.length - 1]?.episodeLabel ||
     `Tập ${sortedResolved.length}`;
   const summaryMessage =
-    uniqueSeriesNames.length === 1
-      ? `Đã lưu ${actuallySavedCount}/${totalSubmitted} video vào bộ "${uniqueSeriesNames[0]}"${
-          actuallySavedCount > 1
-            ? ` (${firstEpLabel} → ${lastEpLabel})`
-            : ''
+    skippedExistingCount > 0
+      ? `Đã bổ sung ${actuallySavedCount} tập mới (giữ nguyên ${skippedExistingCount} tập cũ đã có)${
+          uniqueSeriesNames.length === 1 ? ` vào bộ "${uniqueSeriesNames[0]}"` : ''
         }.`
-      : `Đã lưu ${actuallySavedCount}/${totalSubmitted} video thuộc ${uniqueSeriesNames.length} bộ phim (${uniqueSeriesNames.slice(0, 2).join(', ')}).`;
+      : uniqueSeriesNames.length === 1
+        ? `Đã lưu ${actuallySavedCount}/${totalSubmitted} video vào bộ "${uniqueSeriesNames[0]}"${
+            actuallySavedCount > 1
+              ? ` (${firstEpLabel} → ${lastEpLabel})`
+              : ''
+          }.`
+        : `Đã lưu ${actuallySavedCount}/${totalSubmitted} video thuộc ${uniqueSeriesNames.length} bộ phim (${uniqueSeriesNames.slice(0, 2).join(', ')}).`;
 
   const workspace = await loadWorkspaceDataForUser(resolvedUserId).catch(
     () => null,
@@ -865,6 +1030,8 @@ export async function POST(request: Request) {
     NextResponse.json({
       ok: true,
       importedCount: actuallySavedCount,
+      newEpisodesCount: actuallySavedCount,
+      skippedExistingCount,
       savedVideos: savedRows,
       seriesNames: uniqueSeriesNames,
       summaryMessage,

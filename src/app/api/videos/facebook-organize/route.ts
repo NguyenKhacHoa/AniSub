@@ -320,6 +320,7 @@ export interface FacebookSeriesBatchUpdate {
   category?: string | null;
   channelTitle?: string | null;
   thumbnailUrl?: string | null;
+  sourceHubUrl?: string | null;
   mergeWithYoutube?: boolean;
 }
 
@@ -491,6 +492,9 @@ export async function PATCH(request: Request) {
     }
     if (sUpdate.thumbnailUrl !== undefined && sUpdate.thumbnailUrl?.trim()) {
       rawPayload.thumbnail_url = sUpdate.thumbnailUrl.trim();
+    }
+    if (sUpdate.sourceHubUrl !== undefined) {
+      rawPayload.source_hub_url = sUpdate.sourceHubUrl?.trim() || null;
     }
     if (typeof sUpdate.mergeWithYoutube === 'boolean') {
       rawPayload.merge_with_youtube = sUpdate.mergeWithYoutube;

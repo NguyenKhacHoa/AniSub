@@ -145,6 +145,7 @@ export type VideoRow = {
   scheduled_start_at?: string | null;
   source_platform?: 'youtube' | 'facebook' | null;
   external_url?: string | null;
+  source_hub_url?: string | null;
   imported_by_user_id?: string | null;
   merge_with_youtube?: boolean | null;
   created_at: string;
