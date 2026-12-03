@@ -578,6 +578,7 @@ export function parseFacebookItemByRegex(params: {
   ogTitle: string | null;
   ogDescription: string | null;
   fallbackSeriesTitle?: string;
+  authorName?: string | null;
 }): {
   seriesTitle: string;
   episodeLabel: string;
@@ -611,21 +612,45 @@ export function parseFacebookItemByRegex(params: {
       ? epFromPrefix
       : epFromOg ?? epFromPrefix;
 
-  // Ưu tiên tên phim thật bỏ qua các dòng tiêu đề chuyên mục ("Tình Báo Hàng Ngày", "Góc Review"...)
-  // và bỏ qua tiền tố thống kê lượt xem/cảm xúc
+  const normalizedAuthor = (params.authorName || '')
+    .normalize('NFC')
+    .trim()
+    .toLowerCase();
+  const isSameAsAuthor = (text: string): boolean =>
+    Boolean(
+      normalizedAuthor &&
+        text.normalize('NFC').trim().toLowerCase() === normalizedAuthor,
+    );
+
+  // Ưu tiên tên phim thật bỏ qua các dòng tiêu đề chuyên mục ("Tình Báo Hàng Ngày", "Góc Review"...),
+  // tiền tố thống kê lượt xem/cảm xúc và TUYỆT ĐỐI không lấy tên Fanpage (`authorName`) làm tên phim
   const realTitleLine = extractRealSeriesTitle({
     ogDescription: params.ogDescription,
-    ogTitle: params.ogTitle,
-    userPrefix: params.userPrefix,
+    ogTitle:
+      params.ogTitle && !isSameAsAuthor(params.ogTitle) ? params.ogTitle : null,
+    userPrefix:
+      params.userPrefix && !isSameAsAuthor(params.userPrefix)
+        ? params.userPrefix
+        : null,
   });
 
   const cleanIfValid = (raw: string): string => {
-    if (!raw || isInvalidSeriesTitle(raw)) return '';
+    if (!raw || isInvalidSeriesTitle(raw) || isSameAsAuthor(raw)) return '';
     const preCleaned = extractCleanSeriesName(raw);
-    if (!preCleaned || isInvalidSeriesTitle(preCleaned)) return '';
+    if (
+      !preCleaned ||
+      isInvalidSeriesTitle(preCleaned) ||
+      isSameAsAuthor(preCleaned)
+    ) {
+      return '';
+    }
     const cleaned = cleanSeriesTitleFromMetadata(preCleaned);
     const finalName = cleaned ? extractCleanSeriesName(cleaned) : preCleaned;
-    return finalName && !isInvalidSeriesTitle(finalName) ? finalName : '';
+    return finalName &&
+      !isInvalidSeriesTitle(finalName) &&
+      !isSameAsAuthor(finalName)
+      ? finalName
+      : '';
   };
 
   const candidates = [

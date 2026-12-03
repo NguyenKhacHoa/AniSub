@@ -279,12 +279,43 @@ export function extractFacebookItemsFromDocument(
     return stripped.length < 2;
   };
 
-  // Tìm tên phim chung từ các dòng không phải chuyên mục ("Tình Báo Hàng Ngày") và không phải chỉ "Mùa X"
+  // Nhận diện tên Fanpage/tác giả từ thẻ heading/profile link (để gán vào `author` và CẤM dùng làm `series_title`)
+  let pageAuthor = '';
+  const headingCandidates = Array.from(
+    doc.querySelectorAll('h2 a, h3 a, strong a, a[role="link"]'),
+  );
+  for (const a of headingCandidates) {
+    const href = a.href || a.getAttribute?.('href') || '';
+    if (BOOKMARKLET_FB_VIDEO_URL_RE.test(href)) continue;
+    const rawName = (a.innerText || a.textContent || '')
+      .replace(/(?:·|•|\btheo dõi\b|\bđang theo dõi\b|\bđăng ký\b|\bđã xác minh\b|\bfollow(?:ing)?\b|\bverified\b)/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (
+      rawName &&
+      rawName.length >= 2 &&
+      !isBookmarkletGenericHeader(rawName) &&
+      !/^(?:\(\d+\)\s*)?facebook$/i.test(rawName)
+    ) {
+      pageAuthor = rawName.slice(0, 80);
+      break;
+    }
+  }
+
+  const isSameAsAuthor = (text: string): boolean =>
+    Boolean(
+      pageAuthor &&
+        text.normalize('NFC').trim().toLowerCase() ===
+          pageAuthor.normalize('NFC').trim().toLowerCase(),
+    );
+
+  // Tìm tên phim chung từ caption (bỏ qua chuyên mục "Tình Báo Hàng Ngày", thống kê & tên Fanpage)
   const bodyText = doc.body?.innerText || doc.body?.textContent || '';
   let pageSeriesTitle = '';
   for (const rawLine of bodyText.split(/\r?\n/)) {
     const cleaned = cleanBookmarkletLine(rawLine);
     if (!cleaned || cleaned.length < 4 || isMarkerOnly(cleaned)) continue;
+    if (isSameAsAuthor(cleaned)) continue;
     if (/^(?:xem thêm|see more|theo dõi|đang theo dõi|thích|bình luận|chia sẻ)$/i.test(cleaned)) {
       continue;
     }
@@ -307,7 +338,7 @@ export function extractFacebookItemsFromDocument(
       const cleaned = cleanBookmarkletLine(
         line.replace(BOOKMARKLET_PLAIN_URL_RE, ' '),
       );
-      if (cleaned) {
+      if (cleaned && !isSameAsAuthor(cleaned)) {
         bestTitle = cleaned;
         break;
       }
@@ -322,12 +353,26 @@ export function extractFacebookItemsFromDocument(
     items.push({
       url: normalized,
       title: bestTitle.slice(0, 220) || undefined,
+      author: pageAuthor || undefined,
     });
   };
 
-  // 1. Quét toàn bộ thẻ a[href] trên trang
+  // Gộp thêm chính URL đang mở trước nếu nó là một video/reel cụ thể (không bao giờ thiếu Tập 1)
+  const currentNormalized = normalizeBookmarkletUrl(currentHref, baseOrigin);
+  if (BOOKMARKLET_FB_VIDEO_URL_RE.test(currentNormalized)) {
+    pushItem(currentNormalized, pageSeriesTitle);
+  }
+
+  // 1. Quét toàn bộ thẻ a[href] trong khung bài viết + khu vực bình luận (loại trừ cột gợi ý)
   const anchors = Array.from(doc.querySelectorAll('a[href]'));
   for (const a of anchors) {
+    if (
+      a.closest?.(
+        '[role="complementary"], [aria-label*="Gợi ý"], [aria-label*="Up next"], [aria-label*="Suggested"]',
+      )
+    ) {
+      continue;
+    }
     const rawHref = a.href || a.getAttribute?.('href') || '';
     if (!rawHref) continue;
 
@@ -340,7 +385,7 @@ export function extractFacebookItemsFromDocument(
     const cleanedAnchor = anchorText
       .split(/\r?\n/)
       .map((l) => cleanBookmarkletLine(l.replace(BOOKMARKLET_PLAIN_URL_RE, ' ')))
-      .find(Boolean);
+      .find((l) => Boolean(l && !isSameAsAuthor(l)));
 
     let titleSource = cleanedAnchor || '';
     if (!titleSource) {
@@ -357,6 +402,7 @@ export function extractFacebookItemsFromDocument(
         .find((l) =>
           Boolean(
             l &&
+              !isSameAsAuthor(l) &&
               /\b(?:mùa|mua|season|ss|phần|phan|tập|tap|ep|episode)\s*\.?\s*\d+/i.test(
                 l,
               ),
@@ -368,7 +414,7 @@ export function extractFacebookItemsFromDocument(
     pushItem(rawHref, titleSource);
   }
 
-  // 2. Quét thêm URL Facebook dạng text thuần trong nội dung bài viết/bình luận
+  // 2. Quét thêm URL Facebook dạng text thuần trong nội dung bài viết + bình luận
   if (bodyText) {
     for (const line of bodyText.split(/\r?\n/)) {
       const matches = Array.from(line.matchAll(BOOKMARKLET_PLAIN_URL_RE));
@@ -380,7 +426,6 @@ export function extractFacebookItemsFromDocument(
   }
 
   // 3. Nếu có >= 2 link video khác nhau, loại bỏ URL trang hiện tại nếu nó chỉ là trang tổng hợp/bài viết
-  const currentNormalized = normalizeBookmarkletUrl(currentHref, baseOrigin);
   if (items.length >= 2) {
     const isCompilationHubPage =
       /\/(?:posts|permalink\.php|videos\/?$|reels\/?$)/i.test(
@@ -391,27 +436,23 @@ export function extractFacebookItemsFromDocument(
     }
   }
 
-  // 4. Fallback duy nhất khi trang không có bất kỳ link video nào khác ngoài chính URL video đang xem
-  if (items.length === 0 && BOOKMARKLET_FB_VIDEO_URL_RE.test(currentNormalized)) {
-    pushItem(currentNormalized, pageSeriesTitle);
-  }
-
   return items;
 }
 
 /**
  * Tạo chuỗi mã JavaScript Bookmarklet 1 dòng duy nhất (minified, không xuống dòng):
- * - Khoanh vùng quét chính xác (KHÔNG hút video gợi ý bên sidebar Watch / Up next hay bài khác trên newsfeed):
- *   1) Ưu tiên 1: Popup/Modal bài viết hoặc video đang mở (`div[role="dialog"]` hiển thị trong viewport).
- *   2) Ưu tiên 2: Khối bài viết `div[role="article"]` đang nằm giữa tâm viewport (kèm bình luận của chính bài đó).
- *   3) Ưu tiên 3: Khi đang ở trang danh sách `/videos` hoặc `/reels` của 1 Fanpage và không mở popup -> quét khung `[role="main"]` (loại trừ `[role="complementary"]`).
- * - Tự mở rộng nút `"Xem thêm"` an toàn trong khung đang chọn, quét đủ `a[href]` + URL text thuần + giải mã `l.facebook.com/l.php?u=...`.
- * - Lọc sạch chuyên mục (`"Tình Báo Hàng Ngày"`), thống kê (`"166K lượt xem"`), nhãn ngắn (`(tiếp)`, `(END)`), disclaimer AI và đoạn mô tả `"Bộ phim lấy bối cảnh..."`.
- * - Hiển thị toast/prompt rõ ràng: `Đã quét được N phần/tập! Đang chuyển sang AniSub...`.
+ * - Mở rộng phạm vi quét đúng BÀI VIẾT + TOÀN BỘ BÌNH LUẬN (`div[role="dialog"]` nếu đang mở popup,
+ *   hoặc `div[role="main"]` khi xem trực tiếp trang `/watch`, `/reel`, `/posts`, `/videos` — chỉ loại trừ cột gợi ý
+ *   `[role="complementary"]` / `Gợi ý` / `Up next` / `Suggested`).
+ * - Tự động click mở rộng `"Xem thêm"`, `"See more"`, `"Xem thêm bình luận"`, `"View more comments"`, `"Xem các bình luận trước"`,
+ *   chờ `350ms` để Facebook render link phần 2, 3... ra DOM rồi mới quét.
+ * - Quét tất cả `a[href]` + URL text thuần + gộp thêm `window.location.href` (nếu là video/reel cụ thể) để không bao giờ thiếu Tập 1.
+ * - Cấm dùng tên Fanpage (`authorName`, vd `"Mễ Lạc Review"`) làm `series_title`; hiển thị prompt rõ:
+ *   `AniSub đã quét được X phần/tập (Kênh: Mễ Lạc Review). Nhập tên bộ phim (hoặc để trống để tự nhận diện):`.
  */
 export function buildFacebookBookmarkletCode(origin: string): string {
   const safeOrigin = JSON.stringify(origin);
-  const fnBody = `(()=>{var t=function(m,e){var d=document.createElement('div');d.textContent=m;d.style.cssText='position:fixed;bottom:24px;right:24px;z-index:2147483647;max-width:420px;padding:12px 16px;border-radius:12px;font:600 13px/1.4 system-ui,sans-serif;color:#fff;box-shadow:0 12px 30px rgba(0,0,0,.45);background:'+(e?'#e11d48':'#059669');document.body.appendChild(d);setTimeout(function(){d.remove();},6000);};var isVis=function(el){if(!el||!el.getBoundingClientRect)return false;var r=el.getBoundingClientRect();return r.width>40&&r.height>40&&r.bottom>0&&r.top<window.innerHeight;};var pickScope=function(){var isListPage=/\\/(?:videos|reels)\\/?$/i.test(location.pathname);var dlgs=Array.from(document.querySelectorAll('div[role="dialog"],[role="dialog"]')).filter(function(el){return isVis(el)&&el.querySelectorAll('a[href]').length>0;});if(dlgs.length>0)return dlgs[dlgs.length-1];var mainEl=document.querySelector('[role="main"]')||document.body;if(!isListPage&&mainEl){var cy=window.innerHeight*0.45;var arts=Array.from(mainEl.querySelectorAll('div[role="article"]')).filter(function(el){if(!isVis(el)||el.closest('[role="complementary"]'))return false;var p=el.parentElement&&el.parentElement.closest('div[role="article"]');return !p;});if(arts.length>0){arts.sort(function(a,b){var ra=a.getBoundingClientRect(),rb=b.getBoundingClientRect();var da=Math.abs((ra.top+ra.bottom)/2-cy),db=Math.abs((rb.top+rb.bottom)/2-cy);return da-db;});return arts[0];}}return mainEl||document;};var scopeEl=pickScope();Array.from(scopeEl.querySelectorAll('div[role="button"],span[role="button"]')).forEach(function(b){var x=(b.textContent||'').trim().toLowerCase();if(x==='xem thêm'||x==='see more'){try{b.click();}catch(e){}}});setTimeout(function(){var JUNK=/^(?:\\(\\d+\\)\\s*)?facebook$|^(?:đoạn chat|doan chat|chats?|messenger|thông báo|thong bao|notifications?|trang chủ|trang chu|home|watch|reels?|videos?|bình luận|binh luan|comments?|menu|tìm kiếm|tim kiem|search|theo dõi|đang theo dõi|follow|following|đăng ký|đã xác minh|verified|xem thêm|see more|thích|like|chia sẻ|share)$/i;var GEN=/^(?:tình báo hàng ngày|góc review|phim hay mỗi ngày|review phim|tóm tắt phim|tổng hợp|full bộ|vietsub|thuyết minh|tiếp|tiep|end|full|xem tiếp|link|tại đây|hết|cuối|tập cuối)$/i;var FBM=/^(?:[\\d.,]+\\s*(?:Tr|[KMB])?\\s*(?:lượt xem|views?|cảm xúc|reactions?|lượt thích|likes?|bình luận|comments?|lượt chia sẻ|shares?)\\s*[·•|–—,-]?\\s*)+/i;var URLRE=/(https?:\\/\\/(?:[a-z0-9-]+\\.)?(?:facebook\\.com|fb\\.com|fb\\.watch)\\/[^\\s"'<>|]+)/gi;var FBVID=/(?:\\/reels?\\/\\d|\\/videos\\/[^?]*\\d|\\/watch\\/?\\?v=|video\\.php\\?v=|\\/share\\/[vrp]\\/|fb\\.watch\\/|fb\\.com\\/watch\\?v=)/i;var isGen=function(s){var c=(s||'').replace(/[\\[\\]()【】<>「」『』]/g,' ').replace(/^[\\s:|–—\\-•·.,!?#@★☆🔥⚡🎬📺]+|[\\s:|–—\\-•·.,!?#@★☆🔥⚡🎬📺]+$/g,'').replace(/\\s+/g,' ').trim().toLowerCase();return !c||GEN.test(c)||c.replace(/[\\d\\s:|–—\\-•·.,!?#@\\/\\\\+~&]+/g,'').length<4;};var cl=function(s){var v=(s||'').replace(URLRE,' ').replace(/\\s+/g,' ').trim();if(!v)return '';v=FBM.test(v)?v.replace(FBM,'').replace(/^[\\s|·•–—,-]+/,'').trim():v;v=v.replace(/\\(\\s*nội\\s*dung\\s*giải\\s*trí\\s*hư\\s*cấu[\\s\\S]*$/i,' ').replace(/(?:^|[\\s.,;:!?()[\\]–—-])(?:nội\\s*dung\\s*giải\\s*trí\\s*hư\\s*cấu|phù\\s*hợp\\s*khán\\s*giả\\s*từ|bộ\\s*phim\\s*lấy\\s*bối\\s*cảnh|phim\\s*lấy\\s*bối\\s*cảnh|câu\\s*chuyện\\s*kể\\s*về|nội\\s*dung\\s*phim|tóm\\s*tắt\\s*:)[\\s\\S]*$/i,' ').replace(/\\s+/g,' ').trim();if(!v||isGen(v)||JUNK.test(v)||/^https?:/i.test(v))return '';return v;};var isMarkerOnly=function(s){var st=(s||'').replace(/\\b(?:mùa|mua|season|ss|phần|phan|tập|tap|ep|episode|chương|chuong)\\s*\\.?\\s*\\d{1,4}(?:\\s*[-–—~&+]\\s*(?:(?:mùa|mua|season|ss|phần|phan|tập|tap|ep|episode|chương|chuong)\\s*\\.?\\s*)?\\d{1,4})?/gi,' ').replace(/^[\\s:|–—\\-•·.,!?()\\[\\]]+|[\\s:|–—\\-•·.,!?()\\[\\]]+$/g,'').trim();return st.length<2;};var ca=function(s){var v=(s||'').replace(/(?:·|•|\\btheo dõi\\b|\\bđang theo dõi\\b|\\bđăng ký\\b|\\bđã xác minh\\b|\\bfollow(?:ing)?\\b|\\bverified\\b)/gi,' ').replace(/\\s+/g,' ').trim();return(!v||v.length<2||JUNK.test(v))?'':v.slice(0,80);};var cu=function(u){try{var p=new URL(u,location.origin);if(/^(?:l|lm)\\.facebook\\.com$/i.test(p.hostname)&&p.pathname.toLowerCase().indexOf('/l.php')===0&&p.searchParams.get('u')){p=new URL(p.searchParams.get('u'));}var v=p.searchParams.get('v'),sf=p.searchParams.get('story_fbid'),id=p.searchParams.get('id');p.search='';if(v)p.searchParams.set('v',v);else if(sf){p.searchParams.set('story_fbid',sf);if(id)p.searchParams.set('id',id);}p.hash='';return p.toString();}catch(e){return u;}};var pickAuthor=function(root){var cands=Array.from((root||document).querySelectorAll('h2 a,h3 a,strong a,a[role="link"]')).filter(function(a){if(a.closest&&a.closest('[role="complementary"]'))return false;var h=a.getAttribute('href')||'';if(/(?:\\/reels?\\/|\\/videos\\/|\\/watch|video\\.php|\\/hashtag\\/|\\/photo\\/|\\/share\\/)/i.test(h))return false;return Boolean(ca(a.textContent));});if(cands.length>0)return ca(cands[0].textContent);var h1=(root||document).querySelector('h1');return ca(h1&&h1.textContent);};var rd=function(r){var v=(r||document).querySelector('video');if(v&&v.duration&&isFinite(v.duration)&&v.duration>10)return{durationSeconds:Math.floor(v.duration)};var m=(r&&r.textContent||'').match(/\\b(\\d{1,2}:\\d{2}(?::\\d{2})?)\\b/);return m?{durationText:m[1]}:{};};var activeRoot=pickScope();var pageAuthor=pickAuthor(activeRoot)||pickAuthor(document.querySelector('[role="main"]')||document);var pageTitle='';var capLines=((activeRoot&&(activeRoot.innerText||activeRoot.textContent))||'').split(/\\r?\\n/);for(var ci=0;ci<capLines.length;ci++){var cand=cl(capLines[ci]);if(cand&&cand.length>=4&&!isMarkerOnly(cand)){pageTitle=cand.slice(0,140);break;}}var seen=new Set(),items=[];var pushUrl=function(rawUrl,rawTitle,thumb,author,durObj){var h=cu(rawUrl);if(!h||seen.has(h)||!FBVID.test(h))return;seen.add(h);var best='';var ls=(rawTitle||'').split(/\\r?\\n/);for(var li=0;li<ls.length;li++){var c=cl(ls[li]);if(c){best=c;break;}}if(best&&isMarkerOnly(best)&&pageTitle)best=best+' | '+pageTitle;else if(!best&&pageTitle)best=pageTitle;items.push(Object.assign({url:h,title:best.slice(0,220),thumbnail:thumb||'',author:author||pageAuthor},durObj||{}));};Array.from(activeRoot.querySelectorAll('a[href]')).forEach(function(a){try{if(a.closest&&a.closest('[role="complementary"]'))return;var rawHref=a.href||a.getAttribute('href')||'';if(!rawHref)return;var h=cu(rawHref);if(!FBVID.test(h))return;var c=a.closest('[role="article"]')||a.parentElement;var aText=(a.innerText||a.getAttribute('aria-label')||a.textContent||'').trim();var tx=cl(aText);if(!tx){var cText=((c&&(c.innerText||c.textContent))||'').slice(0,400);var ml=cText.split(/\\r?\\n/).map(cl).find(function(l){return Boolean(l&&/\\b(?:mùa|mua|season|ss|phần|phan|tập|tap|ep|episode)\\s*\\.?\\s*\\d+/i.test(l));});tx=ml||cText;}var im=a.querySelector('img')||(c&&c.querySelector('img[src*="fbcdn"],img[src*="scontent"]'));var th=(im&&im.src&&im.src.indexOf('http')===0)?im.src:'';var au=pickAuthor(c)||pageAuthor;pushUrl(rawHref,tx,th,au,rd(c||a));}catch(e){}});var lines=((activeRoot&&(activeRoot.innerText||activeRoot.textContent))||'').split(/\\r?\\n/);lines.forEach(function(line){var m;URLRE.lastIndex=0;while((m=URLRE.exec(line))!==null){pushUrl(m[1].replace(/[),.;]+$/,''),line,'',pageAuthor,{});}});var curHref=cu(location.href);if(items.length>=2&&(/\\/(?:posts|permalink\\.php|videos\\/?$|reels\\/?$)/i.test(curHref)||!FBVID.test(curHref))){items=items.filter(function(it){return it.url!==curHref;});}if(!items.length&&FBVID.test(curHref)){var oi=document.querySelector('meta[property="og:image"]');pushUrl(curHref,pageTitle,(oi&&oi.content)||'',pageAuthor,rd(activeRoot));}if(!items.length){t('AniSub: Không tìm thấy link video Facebook nào trong bài viết/khung đang xem.',true);return;}var previewTitle=((items[0]&&items[0].title)||'Video Facebook').slice(0,55);var s=window.prompt('AniSub đã quét được '+items.length+' phần/tập ("'+previewTitle+'").\\nBỏ trống để AniSub tự nhận diện tên phim & gom tập (hoặc nhập tên bộ phim để ghi đè):','');if(s===null)return;var payload='ANISUB_FB_IMPORT:'+JSON.stringify({items:items,targetSeriesTitle:s.trim()||undefined,sourcePageUrl:curHref});var go=function(){window.open(${safeOrigin}+'/?fb_clipboard=1','_blank');};if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(payload).then(function(){t('Đã quét được '+items.length+' phần/tập! Đang chuyển sang AniSub...',false);go();}).catch(function(){window.prompt('Trình duyệt chặn Clipboard — nhấn Ctrl+C để sao chép rồi dán vào AniSub:',payload);go();});}else{window.prompt('Nhấn Ctrl+C để sao chép dữ liệu rồi dán vào AniSub:',payload);go();}},220);})();`;
+  const fnBody = `(()=>{var t=function(m,e){var d=document.createElement('div');d.textContent=m;d.style.cssText='position:fixed;bottom:24px;right:24px;z-index:2147483647;max-width:420px;padding:12px 16px;border-radius:12px;font:600 13px/1.4 system-ui,sans-serif;color:#fff;box-shadow:0 12px 30px rgba(0,0,0,.45);background:'+(e?'#e11d48':'#059669');document.body.appendChild(d);setTimeout(function(){d.remove();},6000);};var isVis=function(el){if(!el||!el.getBoundingClientRect)return false;var r=el.getBoundingClientRect();return r.width>40&&r.height>40&&r.bottom>0&&r.top<window.innerHeight;};var EXCL='[role="complementary"],[aria-label*="Gợi ý"],[aria-label*="Up next"],[aria-label*="Suggested"],[aria-label*="Tiếp theo"]';var inExcl=function(el){return Boolean(el&&el.closest&&el.closest(EXCL));};var pickScope=function(){var dlgs=Array.from(document.querySelectorAll('div[role="dialog"],[role="dialog"]')).filter(function(el){return isVis(el)&&(el.querySelectorAll('a[href]').length>0||el.querySelector('video'));});if(dlgs.length>0)return dlgs[dlgs.length-1];var mainEl=document.querySelector('[role="main"]')||document.body;var isDetailOrList=/\\/(?:watch|reels?|posts|videos|video\\.php|permalink\\.php|share\\/[vrp])/i.test(location.pathname+location.search);if(isDetailOrList&&mainEl)return mainEl;if(mainEl){var cy=window.innerHeight*0.45;var arts=Array.from(mainEl.querySelectorAll('div[role="article"]')).filter(function(el){if(!isVis(el)||inExcl(el))return false;var p=el.parentElement&&el.parentElement.closest('div[role="article"]');return !p;});if(arts.length>0){arts.sort(function(a,b){var ra=a.getBoundingClientRect(),rb=b.getBoundingClientRect();return Math.abs((ra.top+ra.bottom)/2-cy)-Math.abs((rb.top+rb.bottom)/2-cy);});return arts[0];}}return mainEl||document;};var rootContainer=pickScope();var EXPAND_RE=/^(?:xem thêm|see more|xem thêm bình luận|view more comments|xem các bình luận trước|view previous comments|xem thêm phản hồi|view more replies)$/i;Array.from(rootContainer.querySelectorAll('div[role="button"],span[role="button"]')).forEach(function(b){if(inExcl(b))return;var x=(b.textContent||'').replace(/\\s+/g,' ').trim().toLowerCase();if(EXPAND_RE.test(x)){try{b.click();}catch(e){}}});setTimeout(function(){var JUNK=/^(?:\\(\\d+\\)\\s*)?facebook$|^(?:đoạn chat|doan chat|chats?|messenger|thông báo|thong bao|notifications?|trang chủ|trang chu|home|watch|reels?|videos?|bình luận|binh luan|comments?|menu|tìm kiếm|tim kiem|search|theo dõi|đang theo dõi|follow|following|đăng ký|đã xác minh|verified|xem thêm|see more|thích|like|chia sẻ|share)$/i;var GEN=/^(?:tình báo hàng ngày|góc review|phim hay mỗi ngày|review phim|tóm tắt phim|tổng hợp|full bộ|vietsub|thuyết minh|tiếp|tiep|end|full|xem tiếp|link|tại đây|hết|cuối|tập cuối)$/i;var FBM=/^(?:[\\d.,]+\\s*(?:Tr|[KMB])?\\s*(?:lượt xem|views?|cảm xúc|reactions?|lượt thích|likes?|bình luận|comments?|lượt chia sẻ|shares?)\\s*[·•|–—,-]?\\s*)+/i;var URLRE=/(https?:\\/\\/(?:[a-z0-9-]+\\.)?(?:facebook\\.com|fb\\.com|fb\\.watch)\\/[^\\s"'<>|]+)/gi;var FBVID=/(?:\\/reels?\\/\\d|\\/videos\\/[^?]*\\d|\\/watch\\/?\\?v=|video\\.php\\?v=|\\/share\\/[vrp]\\/|fb\\.watch\\/|fb\\.com\\/watch\\?v=)/i;var isGen=function(s){var c=(s||'').replace(/[\\[\\]()【】<>「」『』]/g,' ').replace(/^[\\s:|–—\\-•·.,!?#@★☆🔥⚡🎬📺]+|[\\s:|–—\\-•·.,!?#@★☆🔥⚡🎬📺]+$/g,'').replace(/\\s+/g,' ').trim().toLowerCase();return !c||GEN.test(c)||c.replace(/[\\d\\s:|–—\\-•·.,!?#@\\/\\\\+~&]+/g,'').length<4;};var ca=function(s){var v=(s||'').replace(/(?:·|•|\\btheo dõi\\b|\\bđang theo dõi\\b|\\bđăng ký\\b|\\bđã xác minh\\b|\\bfollow(?:ing)?\\b|\\bverified\\b)/gi,' ').replace(/\\s+/g,' ').trim();return(!v||v.length<2||JUNK.test(v))?'':v.slice(0,80);};var cu=function(u){try{var p=new URL(u,location.origin);if(/^(?:l|lm)\\.facebook\\.com$/i.test(p.hostname)&&p.pathname.toLowerCase().indexOf('/l.php')===0&&p.searchParams.get('u')){p=new URL(p.searchParams.get('u'));}var v=p.searchParams.get('v'),sf=p.searchParams.get('story_fbid'),id=p.searchParams.get('id');p.search='';if(v)p.searchParams.set('v',v);else if(sf){p.searchParams.set('story_fbid',sf);if(id)p.searchParams.set('id',id);}p.hash='';return p.toString();}catch(e){return u;}};var pickAuthor=function(root){var cands=Array.from((root||document).querySelectorAll('h2 a,h3 a,strong a,a[role="link"]')).filter(function(a){if(inExcl(a))return false;var h=a.getAttribute('href')||'';if(/(?:\\/reels?\\/|\\/videos\\/|\\/watch|video\\.php|\\/hashtag\\/|\\/photo\\/|\\/share\\/)/i.test(h))return false;return Boolean(ca(a.textContent));});if(cands.length>0)return ca(cands[0].textContent);var h1=(root||document).querySelector('h1');return ca(h1&&h1.textContent);};var activeRoot=pickScope();var pageAuthor=pickAuthor(activeRoot)||pickAuthor(document.querySelector('[role="main"]')||document);var sameAuthor=function(s){return Boolean(pageAuthor&&s&&s.trim().toLowerCase()===pageAuthor.trim().toLowerCase());};var cl=function(s){var v=(s||'').replace(URLRE,' ').replace(/\\s+/g,' ').trim();if(!v)return '';v=FBM.test(v)?v.replace(FBM,'').replace(/^[\\s|·•–—,-]+/,'').trim():v;v=v.replace(/\\(\\s*nội\\s*dung\\s*giải\\s*trí\\s*hư\\s*cấu[\\s\\S]*$/i,' ').replace(/(?:^|[\\s.,;:!?()[\\]–—-])(?:nội\\s*dung\\s*giải\\s*trí\\s*hư\\s*cấu|phù\\s*hợp\\s*khán\\s*giả\\s*từ|bộ\\s*phim\\s*lấy\\s*bối\\s*cảnh|phim\\s*lấy\\s*bối\\s*cảnh|câu\\s*chuyện\\s*kể\\s*về|nội\\s*dung\\s*phim|tóm\\s*tắt\\s*:)[\\s\\S]*$/i,' ').replace(/\\s+/g,' ').trim();if(!v||isGen(v)||JUNK.test(v)||sameAuthor(v)||/^https?:/i.test(v))return '';return v;};var isMarkerOnly=function(s){var st=(s||'').replace(/\\b(?:mùa|mua|season|ss|phần|phan|tập|tap|ep|episode|chương|chuong)\\s*\\.?\\s*\\d{1,4}(?:\\s*[-–—~&+]\\s*(?:(?:mùa|mua|season|ss|phần|phan|tập|tap|ep|episode|chương|chuong)\\s*\\.?\\s*)?\\d{1,4})?/gi,' ').replace(/^[\\s:|–—\\-•·.,!?()\\[\\]]+|[\\s:|–—\\-•·.,!?()\\[\\]]+$/g,'').trim();return st.length<2;};var rd=function(r){var v=(r||document).querySelector('video');if(v&&v.duration&&isFinite(v.duration)&&v.duration>10)return{durationSeconds:Math.floor(v.duration)};var m=(r&&r.textContent||'').match(/\\b(\\d{1,2}:\\d{2}(?::\\d{2})?)\\b/);return m?{durationText:m[1]}:{};};var pageTitle='';var capLines=((activeRoot&&(activeRoot.innerText||activeRoot.textContent))||'').split(/\\r?\\n/);for(var ci=0;ci<capLines.length;ci++){var cand=cl(capLines[ci]);if(cand&&cand.length>=4&&!isMarkerOnly(cand)){pageTitle=cand.slice(0,140);break;}}var seen=new Set(),items=[];var pushUrl=function(rawUrl,rawTitle,thumb,author,durObj){var h=cu(rawUrl);if(!h||seen.has(h)||!FBVID.test(h))return;seen.add(h);var best='';var ls=(rawTitle||'').split(/\\r?\\n/);for(var li=0;li<ls.length;li++){var c=cl(ls[li]);if(c){best=c;break;}}if(best&&isMarkerOnly(best)&&pageTitle)best=best+' | '+pageTitle;else if(!best&&pageTitle)best=pageTitle;items.push(Object.assign({url:h,title:best.slice(0,220),thumbnail:thumb||'',author:author||pageAuthor},durObj||{}));};var curHref=cu(location.href);if(FBVID.test(curHref)){var oi=document.querySelector('meta[property="og:image"]');pushUrl(curHref,pageTitle,(oi&&oi.content)||'',pageAuthor,rd(activeRoot));}Array.from(activeRoot.querySelectorAll('a[href]')).forEach(function(a){try{if(inExcl(a))return;var rawHref=a.href||a.getAttribute('href')||'';if(!rawHref)return;var h=cu(rawHref);if(!FBVID.test(h))return;var c=a.closest('[role="article"]')||a.parentElement;var aText=(a.innerText||a.getAttribute('aria-label')||a.textContent||'').trim();var tx=cl(aText);if(!tx){var cText=((c&&(c.innerText||c.textContent))||'').slice(0,400);var ml=cText.split(/\\r?\\n/).map(cl).find(function(l){return Boolean(l&&/\\b(?:mùa|mua|season|ss|phần|phan|tập|tap|ep|episode)\\s*\\.?\\s*\\d+/i.test(l));});tx=ml||cText;}var im=a.querySelector('img')||(c&&c.querySelector('img[src*="fbcdn"],img[src*="scontent"]'));var th=(im&&im.src&&im.src.indexOf('http')===0)?im.src:'';var au=pickAuthor(c)||pageAuthor;pushUrl(rawHref,tx,th,au,rd(c||a));}catch(e){}});var lines=((activeRoot&&(activeRoot.innerText||activeRoot.textContent))||'').split(/\\r?\\n/);lines.forEach(function(line){var m;URLRE.lastIndex=0;while((m=URLRE.exec(line))!==null){pushUrl(m[1].replace(/[),.;]+$/,''),line,'',pageAuthor,{});}});if(items.length>=2&&(/\\/(?:posts|permalink\\.php|videos\\/?$|reels\\/?$)/i.test(curHref)||!FBVID.test(curHref))){items=items.filter(function(it){return it.url!==curHref;});}if(!items.length){t('AniSub: Không tìm thấy link video Facebook nào trong bài viết/bình luận.',true);return;}var channelHint=pageAuthor?' (Kênh: '+pageAuthor+')':'';var s=window.prompt('AniSub đã quét được '+items.length+' phần/tập'+channelHint+'. Nhập tên bộ phim (hoặc để trống để tự nhận diện):','');if(s===null)return;var payload='ANISUB_FB_IMPORT:'+JSON.stringify({items:items,targetSeriesTitle:s.trim()||undefined,sourcePageUrl:curHref});var go=function(){window.open(${safeOrigin}+'/?fb_clipboard=1','_blank');};if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(payload).then(function(){t('Đã quét được '+items.length+' phần/tập! Đang chuyển sang AniSub...',false);go();}).catch(function(){window.prompt('Trình duyệt chặn Clipboard — nhấn Ctrl+C để sao chép rồi dán vào AniSub:',payload);go();});}else{window.prompt('Nhấn Ctrl+C để sao chép dữ liệu rồi dán vào AniSub:',payload);go();}},350);})();`;
   return `javascript:${encodeURIComponent(fnBody)}`;
 }
 

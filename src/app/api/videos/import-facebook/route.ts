@@ -789,6 +789,7 @@ export async function POST(request: Request) {
       ogTitle: it.ogTitle,
       ogDescription: it.ogDescription,
       fallbackSeriesTitle: optionalTargetSeries || undefined,
+      authorName: it.authorName,
     }),
   );
 
@@ -815,14 +816,20 @@ export async function POST(request: Request) {
     : new Map();
 
   // Gom nhóm nhất quán theo normalized_series_title + Majority Vote trong cùng lô + So khớp tiền tố thông minh với bộ phim đã có trong DB
-  // TUYỆT ĐỐI không nhận tiêu đề chuyên mục ("Tình Báo Hàng Ngày"...) hay nhãn trạng thái ("(tiếp)", "(END)") làm tên phim
+  // TUYỆT ĐỐI không nhận tiêu đề chuyên mục ("Tình Báo Hàng Ngày"...), nhãn trạng thái ("(tiếp)", "(END)") hay tên Fanpage ("Mễ Lạc Review") làm tên phim
+  const authorSlugsInBatch = new Set(
+    enrichedItems
+      .map((it) => (it.authorName ? normalizeSeriesSlug(it.authorName) : ''))
+      .filter((s) => s.length >= 2),
+  );
   const isPlaceholderOrGeneric = (t: string | undefined | null) =>
     !t ||
     t === 'Video Facebook chưa phân loại' ||
     t === 'Phim Facebook (Chưa rõ tên)' ||
     t === 'Bộ phim Facebook' ||
     isGenericFbHeader(t) ||
-    isInvalidSeriesTitle(t);
+    isInvalidSeriesTitle(t) ||
+    authorSlugsInBatch.has(normalizeSeriesSlug(t));
 
   // Tính Majority Vote trên các tiêu đề sạch hợp lệ trong lô hiện tại (dùng để cứu các tập bị dính "(tiếp)" / "(END)" / rỗng)
   let batchMajorityTitle: string | null = null;

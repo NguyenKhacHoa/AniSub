@@ -428,6 +428,87 @@ describe('AniSub Facebook Cinema — Automated Test Suite', () => {
       ).toBe('Tụ Bảo Tiên Bồn: Tạp Linh Căn Mới Là BOSS Thật Sự');
     });
 
+    it('Bài viết kênh "Mễ Lạc Review" (1 video chính + 4 link trong bình luận): quét đủ 5 phần, channel_title = "Mễ Lạc Review", tuyệt đối không lấy tên kênh làm series_title', () => {
+      const headingLinks = [
+        {
+          href: 'https://www.facebook.com/melacreview',
+          innerText: 'Mễ Lạc Review',
+        },
+      ];
+      const commentAnchors = [
+        {
+          href: 'https://www.facebook.com/melacreview',
+          innerText: 'Mễ Lạc Review',
+        },
+        {
+          href: 'https://www.facebook.com/reel/900000000002/?mibextid=abc',
+          innerText: 'Phần 2',
+        },
+        {
+          href: 'https://www.facebook.com/reel/900000000003/?mibextid=abc',
+          innerText: 'Phần 3',
+        },
+        {
+          href: 'https://www.facebook.com/watch/?v=900000000004&ref=sharing',
+          innerText: 'Phần 4',
+        },
+        {
+          href: 'https://fb.watch/meLacPart5/',
+          innerText: 'Phần 5',
+        },
+      ];
+
+      const mockDoc = {
+        querySelectorAll: (sel: string) => {
+          if (sel === 'a[href]') return commentAnchors;
+          if (sel.includes('h2 a')) return headingLinks;
+          return [];
+        },
+        body: {
+          innerText:
+            'Mễ Lạc Review\nThủ tiết ba năm, phu quân Nguyên Anh đã trở về\nPhần 2\nPhần 3\nPhần 4\nPhần 5',
+        },
+      };
+
+      const extracted = extractFacebookItemsFromDocument(
+        mockDoc,
+        'https://www.facebook.com/reel/900000000001/',
+      );
+
+      // 1 video chính (location.href) + 4 link trong bình luận = ĐỦ 5 PHẦN
+      expect(extracted).toHaveLength(5);
+      expect(extracted[0].url).toBe(
+        'https://www.facebook.com/reel/900000000001/',
+      );
+      for (const item of extracted) {
+        expect(item.author).toBe('Mễ Lạc Review');
+        expect(item.title).toContain(
+          'Thủ tiết ba năm, phu quân Nguyên Anh đã trở về',
+        );
+        expect(item.title?.toLowerCase()).not.toBe('mễ lạc review');
+      }
+
+      // Backend parser: cấm tuyệt đối lấy authorName ("Mễ Lạc Review") làm seriesTitle
+      const backendParsed = parseFacebookItemByRegex({
+        userPrefix: 'Mễ Lạc Review',
+        ogTitle: 'Mễ Lạc Review',
+        ogDescription: 'Thủ tiết ba năm, phu quân Nguyên Anh đã trở về - Phần 1',
+        authorName: 'Mễ Lạc Review',
+      });
+      expect(backendParsed.seriesTitle).toBe(
+        'Thủ tiết ba năm, phu quân Nguyên Anh đã trở về',
+      );
+      expect(backendParsed.seriesTitle.toLowerCase()).not.toBe('mễ lạc review');
+
+      // Kiểm tra mã Bookmarklet có prompt gợi ý (Kênh: ...) và tự mở rộng bình luận chờ 350ms
+      const bmCode = decodeURIComponent(
+        buildFacebookBookmarkletCode('https://ani-sub-silk.vercel.app'),
+      );
+      expect(bmCode).toContain(' (Kênh: ');
+      expect(bmCode).toContain('xem thêm bình luận');
+      expect(bmCode).toContain(',350);');
+    });
+
     it('sinh video_id duy nhất fb_<fbVideoId> cho mọi định dạng URL Facebook', () => {
       const reel = normalizeFacebookVideoUrl(
         'https://www.facebook.com/reel/123456789012345/?s=single_unit',
