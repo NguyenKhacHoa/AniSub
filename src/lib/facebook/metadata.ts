@@ -18,6 +18,31 @@ export interface FacebookOgMetadata {
 const FB_CRAWLER_UA =
   'facebookexternalhit/1.1 (+http://www.facebook.com/externalhit_uatext.php)';
 
+/**
+ * Regex CHỈ khớp cụm thống kê tương tác Facebook ở ĐẦU chuỗi (vd: "166K lượt xem · 1,1K cảm xúc").
+ * Tuyệt đối không khớp và không làm thay đổi bất kỳ tiêu đề phim bình thường nào.
+ */
+export const FB_METRICS_PREFIX_REGEX =
+  /^(?:[\d.,]+\s*(?:Tr|[KMB])?\s*(?:lượt xem|views?|cảm xúc|reactions?|lượt thích|likes?|bình luận|comments?|lượt chia sẻ|shares?)\s*[·•|–—,-]?\s*)+/i;
+
+/**
+ * Lọc chính xác tiền tố thống kê Facebook ở đầu tiêu đề (nếu có).
+ * - Nếu chuỗi không bắt đầu bằng cụm thống kê tương tác -> trả về NGUYÊN VẸN 100% không sửa 1 ký tự nào.
+ * - Nếu có cụm thống kê ở đầu -> cắt bỏ phần thống kê + dấu phân cách (`|`, `-`, `·`) phía sau nó.
+ * - Nếu cả chuỗi chỉ toàn thống kê -> trả về `""` để caller fallback sang `og:description` / caption DOM.
+ */
+export function stripLeadingFbMetrics(rawText: string): string {
+  if (!rawText) return '';
+  const trimmedStart = rawText.trimStart();
+  if (!FB_METRICS_PREFIX_REGEX.test(trimmedStart)) {
+    return rawText;
+  }
+  return trimmedStart
+    .replace(FB_METRICS_PREFIX_REGEX, '')
+    .replace(/^[\s|·•–—,-]+/, '')
+    .trim();
+}
+
 function decodeHtmlEntities(input: string): string {
   return input
     .replace(/&#x([0-9a-fA-F]+);/g, (_, hex) =>
@@ -124,8 +149,16 @@ async function fetchFacebookOgOnce(
       ? decodeHtmlEntities(htmlTitleMatch[1])
       : null;
 
-    const ogTitle = isGenericFacebookText(ogTitleRaw) ? null : ogTitleRaw;
-    const ogDescription = isGenericFacebookText(ogDescRaw) ? null : ogDescRaw;
+    const ogTitleCleaned = ogTitleRaw ? stripLeadingFbMetrics(ogTitleRaw) : '';
+    const ogDescCleaned = ogDescRaw ? stripLeadingFbMetrics(ogDescRaw) : '';
+    const htmlTitleCleaned = htmlTitle ? stripLeadingFbMetrics(htmlTitle) : '';
+
+    const ogTitle = isGenericFacebookText(ogTitleCleaned)
+      ? null
+      : ogTitleCleaned;
+    const ogDescription = isGenericFacebookText(ogDescCleaned)
+      ? null
+      : ogDescCleaned;
     const ogImage =
       ogImageRaw && /^https?:\/\//i.test(ogImageRaw) ? ogImageRaw : null;
 
@@ -133,7 +166,8 @@ async function fetchFacebookOgOnce(
     let titleFromOgTitle: string | null = null;
 
     const primaryHeading =
-      ogTitle || (isGenericFacebookText(htmlTitle) ? null : htmlTitle);
+      ogTitle ||
+      (isGenericFacebookText(htmlTitleCleaned) ? null : htmlTitleCleaned);
     if (primaryHeading) {
       const cleanedHeading = primaryHeading
         .replace(/\s*\|\s*Facebook$/i, '')
@@ -314,12 +348,27 @@ export function parseFacebookItemByRegex(params: {
   episodeLabel: string;
   episodeNumber: number | null;
 } {
+  const cleanOgTitle = params.ogTitle
+    ? stripLeadingFbMetrics(params.ogTitle)
+    : '';
+  const cleanOgDesc = params.ogDescription
+    ? stripLeadingFbMetrics(params.ogDescription)
+    : '';
+  const cleanUserPrefix = params.userPrefix
+    ? stripLeadingFbMetrics(params.userPrefix)
+    : '';
+
+  const hadMetricsOnlyTitle = Boolean(
+    (params.ogTitle && !cleanOgTitle) ||
+      (params.userPrefix && !cleanUserPrefix),
+  );
+
   // Ưu tiên 1: Bóc nhãn mùa/tập nguyên văn từ dữ liệu OG vừa scan từ Facebook (`ogDescription` + `ogTitle`)
-  const ogCombined = `${params.ogDescription ?? ''} ${params.ogTitle ?? ''}`.trim();
+  const ogCombined = `${cleanOgDesc} ${cleanOgTitle}`.trim();
   const epFromOg = ogCombined ? parseEpisodeInfo(ogCombined, null) : null;
   // Fallback: chỉ lấy từ userPrefix nếu OG không có nhãn mùa/tập
-  const epFromPrefix = params.userPrefix
-    ? parseEpisodeInfo(params.userPrefix, null)
+  const epFromPrefix = cleanUserPrefix
+    ? parseEpisodeInfo(cleanUserPrefix, null)
     : null;
   const epInfo = epFromOg?.hasExplicitMarker
     ? epFromOg
@@ -328,20 +377,22 @@ export function parseFacebookItemByRegex(params: {
       : epFromOg ?? epFromPrefix;
 
   // Ưu tiên tên phim gốc trích từ OG (`ogDescription` -> `ogTitle`) trước, rồi mới tới userPrefix fallback
-  const descFirstLine = params.ogDescription
-    ? params.ogDescription.split(/\r?\n/)[0] ?? ''
+  const descFirstLine = cleanOgDesc
+    ? stripLeadingFbMetrics(cleanOgDesc.split(/\r?\n/)[0] ?? '')
     : '';
   const candidates = [
     params.fallbackSeriesTitle?.trim() || '',
     descFirstLine ? cleanSeriesTitleFromMetadata(descFirstLine) : '',
-    params.ogTitle ? cleanSeriesTitleFromMetadata(params.ogTitle) : '',
-    params.userPrefix ? cleanSeriesTitleFromMetadata(params.userPrefix) : '',
+    cleanOgTitle ? cleanSeriesTitleFromMetadata(cleanOgTitle) : '',
+    cleanUserPrefix ? cleanSeriesTitleFromMetadata(cleanUserPrefix) : '',
   ];
 
   const seriesTitle =
     candidates.find((c) => c.length >= 2) ||
     params.fallbackSeriesTitle?.trim() ||
-    'Video Facebook chưa phân loại';
+    (hadMetricsOnlyTitle
+      ? 'Phim Facebook (Chưa rõ tên)'
+      : 'Video Facebook chưa phân loại');
 
   return {
     seriesTitle,

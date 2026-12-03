@@ -8,7 +8,10 @@ import {
   matchExistingSeriesTitle,
   parseEpisodeInfo,
 } from '@/lib/series-parser';
-import { parseFacebookItemByRegex } from '@/lib/facebook/metadata';
+import {
+  parseFacebookItemByRegex,
+  stripLeadingFbMetrics,
+} from '@/lib/facebook/metadata';
 import { resolveVideoGenreForUser } from '@/lib/workspace/loader';
 import {
   extractFanpageNameFromOgTitle,
@@ -160,6 +163,49 @@ describe('AniSub Facebook Cinema — Automated Test Suite', () => {
         extractFanpageNameFromOgTitle('Mùa 1 - 4 Sơn Hải | Mễ Lạc Review'),
       ).toBe('Mễ Lạc Review');
       expect(extractFanpageNameFromOgTitle('(3) Facebook')).toBeNull();
+    });
+
+    it('stripLeadingFbMetrics: bảo toàn 100% tiêu đề phim bình thường và lọc sạch tiền tố thống kê Facebook ở đầu', () => {
+      // Nhóm 1: Tiêu đề bình thường -> PHẢI giữ nguyên 100% từng ký tự
+      const normalTitles = [
+        'Thái Huyền Thai Châu Truyện',
+        'Tụ Bảo Tiên Bồn: Tạp Linh Căn Mới Là BOSS Thật Sự',
+        'Võ Phu Bám Đất, Ai Dạy Hắn Luyện Kiếm Ngự Không Thế Này',
+        'Ngạo Cốt Cũng Hóa Nhu Tình',
+      ];
+      for (const title of normalTitles) {
+        expect(stripLeadingFbMetrics(title)).toBe(title);
+      }
+
+      // Nhóm 2: Tiêu đề dính cụm thống kê Facebook ở đầu -> lọc sạch phần thống kê, giữ tên phim
+      expect(
+        stripLeadingFbMetrics(
+          '166K lượt xem · 1,1K cảm xúc | Xưởng Đen Phế Thổ: Bắt Đầu Từ Chế Tạo Đạn Cấp Một',
+        ),
+      ).toBe('Xưởng Đen Phế Thổ: Bắt Đầu Từ Chế Tạo Đạn Cấp Một');
+
+      // Chuỗi chỉ chứa thống kê -> trả về rỗng
+      expect(stripLeadingFbMetrics('166K lượt xem · 1,1K cảm xúc')).toBe('');
+
+      // Fallback sang og:description khi og:title chỉ chứa chuỗi thống kê
+      const fallbackFromDesc = parseFacebookItemByRegex({
+        userPrefix: '',
+        ogTitle: '166K lượt xem · 1,1K cảm xúc',
+        ogDescription:
+          'Mùa 1 - 3 | Xưởng Đen Phế Thổ: Bắt Đầu Từ Chế Tạo Đạn Cấp Một',
+      });
+      expect(fallbackFromDesc.seriesTitle).not.toContain('lượt xem');
+      expect(fallbackFromDesc.seriesTitle).not.toContain('cảm xúc');
+      expect(fallbackFromDesc.seriesTitle).toContain('Xưởng Đen Phế Thổ');
+
+      // Khi cả og:title chỉ có thống kê và không có og:description -> trả về tên tạm an toàn, KHÔNG trả về chuỗi thống kê
+      const metricsOnly = parseFacebookItemByRegex({
+        userPrefix: '',
+        ogTitle: '166K lượt xem · 1,1K cảm xúc',
+        ogDescription: null,
+      });
+      expect(metricsOnly.seriesTitle).toBe('Phim Facebook (Chưa rõ tên)');
+      expect(metricsOnly.seriesTitle).not.toContain('lượt xem');
     });
 
     it('sinh video_id duy nhất fb_<fbVideoId> cho mọi định dạng URL Facebook', () => {

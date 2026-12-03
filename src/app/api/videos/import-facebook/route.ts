@@ -18,7 +18,10 @@ import {
   fetchFacebookOpenGraphMetadata,
   parseFacebookItemByRegex,
   refineFacebookBatchWithGemini,
+  stripLeadingFbMetrics,
 } from '@/lib/facebook/metadata';
+
+export { stripLeadingFbMetrics };
 import { loadWorkspaceDataForUser } from '@/lib/workspace/loader';
 
 export const dynamic = 'force-dynamic';
@@ -641,6 +644,7 @@ export async function POST(request: Request) {
           (t) =>
             t.length >= 3 &&
             t !== 'Video Facebook chưa phân loại' &&
+            t !== 'Phim Facebook (Chưa rõ tên)' &&
             t !== 'Bộ phim Facebook',
         ),
     ),
@@ -693,6 +697,7 @@ export async function POST(request: Request) {
     const isPlaceholder = (t: string | undefined | null) =>
       !t ||
       t === 'Video Facebook chưa phân loại' ||
+      t === 'Phim Facebook (Chưa rõ tên)' ||
       t === 'Bộ phim Facebook';
 
     const rawCandidate =
