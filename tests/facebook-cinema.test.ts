@@ -366,12 +366,12 @@ describe('AniSub Facebook Cinema — Automated Test Suite', () => {
         expect(item.title).not.toContain('166K lượt xem');
       });
 
-      // Xác nhận mã Bookmarklet sinh ra quét theo đúng khung đang xem (dialog/article/main, chặn sidebar complementary)
+      // Xác nhận mã Bookmarklet sinh ra quét trực tiếp toàn bộ document (loại thanh nav/banner và cột gợi ý khi > 1 link)
       const bmCode = decodeURIComponent(
         buildFacebookBookmarkletCode('https://ani-sub-silk.vercel.app'),
       );
-      expect(bmCode).toContain("activeRoot.querySelectorAll('a[href]')");
-      expect(bmCode).toContain('[role="complementary"]');
+      expect(bmCode).toContain("document.querySelectorAll('a[href]')");
+      expect(bmCode).toContain('div[role="banner"]');
       expect(bmCode).toContain('phần/tập! Đang chuyển sang AniSub...');
     });
 
@@ -941,10 +941,10 @@ describe('AniSub Facebook Cinema — Automated Test Suite', () => {
       const decoded = decodeURIComponent(code.slice('javascript:'.length));
       expect(decoded).toContain('/?fb_clipboard=1');
       expect(decoded).toContain('ANISUB_FB_IMPORT:');
-      expect(decoded).toContain('[role="dialog"]');
+      expect(decoded).toContain('div[role="banner"]');
       expect(decoded).toContain('[role="main"]');
-      expect(decoded).toContain("activeRoot.querySelectorAll('a[href]')");
-      expect(decoded).toContain('[role="complementary"]');
+      expect(decoded).toContain("document.querySelectorAll('a[href]')");
+      expect(decoded).toContain('document.body.innerText');
       expect(decoded).toContain('đoạn chat');
       expect(decoded).not.toContain('document.title');
       expect(decoded).not.toContain('fetch(');
