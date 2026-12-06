@@ -192,8 +192,8 @@ export function CommandHub({
       className="flex flex-col gap-3 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3 sm:px-4 sm:py-3.5"
     >
       {/* Hàng 1: Ô tìm kiếm rộng rãi trung tâm + Cụm thao tác nhanh gọn ở góc phải */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <div className="relative min-w-[220px] flex-1 max-w-2xl">
+      <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2.5">
+        <div className="relative w-full min-w-0 sm:min-w-[220px] sm:flex-1 sm:max-w-2xl">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-[var(--text-secondary)]" />
           <Input
             ref={searchRef}
@@ -210,14 +210,14 @@ export function CommandHub({
                     : 'Tìm nhanh tên phim, tập hoặc kênh đăng ký...'
             }
             aria-label="Tìm kiếm nhanh phim hoặc kênh"
-            className="h-10 w-full rounded-xl border-[var(--border-subtle)] bg-[var(--bg-canvas)] pl-10 pr-16 text-sm text-[var(--text-primary)] placeholder:text-[var(--text-secondary)]"
+            className="h-10 w-full rounded-xl border-[var(--border-subtle)] bg-[var(--bg-canvas)] pl-10 pr-10 text-base text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] sm:pr-16 sm:text-sm"
           />
           {searchQuery ? (
             <button
               type="button"
               onClick={() => onChangeSearch('')}
               aria-label="Xóa từ khóa tìm kiếm"
-              className="absolute right-2.5 top-1/2 flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] cursor-pointer"
+              className="absolute right-2.5 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)] cursor-pointer sm:size-6"
             >
               <X className="size-3.5" />
             </button>
@@ -228,8 +228,8 @@ export function CommandHub({
           )}
         </div>
 
-        {/* Cụm thao tác nhanh góc phải */}
-        <div className="flex items-center gap-2">
+        {/* Cụm thao tác nhanh góc phải (trượt ngang mượt 1 hàng trên mobile) */}
+        <div className="scrollbar-clean flex items-center gap-2 overflow-x-auto sm:overflow-visible">
           {isFacebookSpace ? (
             <>
               {onOpenFacebookImport && (
@@ -342,11 +342,11 @@ export function CommandHub({
 
       {/* Hàng 2: 1 thanh công cụ lọc duy nhất (ẩn hoàn toàn khi user mới có Kho Kênh = 0 ở tab Đã đăng ký) */}
       {!isEmptyNewUserSubscribed && (
-        <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-[var(--border-subtle)] pt-3">
-          {/* BÊN TRÁI: Thể loại động của user + nút nổi bật 🔥 Phim Hot (hoặc định dạng rạp / từ khóa khám phá) */}
+        <div className="flex flex-col gap-2 border-t border-[var(--border-subtle)] pt-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-2.5 sm:pt-3">
+          {/* BÊN TRÁI: Thể loại động của user + nút nổi bật 🔥 Phim Hot (trượt ngang 1 dòng gọn trên mobile) */}
           {isExplore ? (
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="inline-flex items-center gap-1 text-xs font-medium text-[var(--ai-accent)]">
+            <div className="scrollbar-clean flex flex-nowrap items-center gap-1.5 overflow-x-auto sm:flex-wrap sm:gap-2 sm:overflow-visible">
+              <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-[var(--ai-accent)]">
                 <Sparkles className="size-3.5" />
                 <span>Từ khóa hợp gu:</span>
               </span>
@@ -354,13 +354,13 @@ export function CommandHub({
                 exploreKeywords.map((kw) => (
                   <span
                     key={kw}
-                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs text-[var(--text-primary)]"
+                    className="shrink-0 whitespace-nowrap rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 py-1 text-xs text-[var(--text-primary)]"
                   >
                     {kw}
                   </span>
                 ))
               ) : (
-                <span className="text-xs text-[var(--text-secondary)]">
+                <span className="shrink-0 text-xs text-[var(--text-secondary)]">
                   Đang học từ lịch sử xem &amp; Like YouTube...
                 </span>
               )}
@@ -369,7 +369,7 @@ export function CommandHub({
             <div
               role="group"
               aria-label="Lọc định dạng Phim Chiếu Rạp"
-              className="flex flex-wrap items-center gap-1.5"
+              className="scrollbar-clean flex flex-nowrap items-center gap-1.5 overflow-x-auto sm:flex-wrap sm:overflow-visible"
             >
               {CINEMA_FORMAT_PILLS.map((pill) => {
                 const active = cinemaFormatFilter === pill.value;
@@ -385,7 +385,7 @@ export function CommandHub({
                         onChangeCinemaFormatFilter?.(pill.value),
                       )
                     }
-                    className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors cursor-pointer ${
+                    className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-xs font-medium transition-colors cursor-pointer ${
                       active
                         ? style
                           ? `${style.badgeClass} ring-1 ring-current`
@@ -407,7 +407,7 @@ export function CommandHub({
                       onChangeSortBy(sortBy === 'hot' ? 'newest' : 'hot'),
                     )
                   }
-                  className={`inline-flex h-8 items-center gap-1 rounded-lg border px-3 text-xs font-semibold transition-colors cursor-pointer ${
+                  className={`inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border px-3 text-xs font-semibold transition-colors cursor-pointer ${
                     sortBy === 'hot'
                       ? 'border-orange-500/60 bg-orange-500/15 text-orange-500 dark:text-orange-300 ring-1 ring-orange-500/40'
                       : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-orange-500/40 hover:text-orange-400'
@@ -422,7 +422,7 @@ export function CommandHub({
             <div
               role="group"
               aria-label="Lọc theo thể loại"
-              className="flex flex-wrap items-center gap-1.5"
+              className="scrollbar-clean flex flex-nowrap items-center gap-1.5 overflow-x-auto sm:flex-wrap sm:overflow-visible"
             >
               <button
                 type="button"
@@ -430,7 +430,7 @@ export function CommandHub({
                 onClick={() =>
                   startFilterTransition(() => onChangeGenreFilter('all'))
                 }
-                className={`inline-flex h-8 items-center rounded-lg border px-3 text-xs font-medium transition-colors cursor-pointer ${
+                className={`inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-lg border px-3 text-xs font-medium transition-colors cursor-pointer ${
                   genreFilter === 'all'
                     ? 'border-[var(--accent-primary)] bg-[var(--accent-primary)] text-[var(--accent-foreground)]'
                     : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
@@ -452,7 +452,7 @@ export function CommandHub({
                         onChangeGenreFilter(active ? 'all' : cat.name),
                       )
                     }
-                    className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors cursor-pointer ${
+                    className={`inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-lg border px-3 text-xs font-medium transition-colors cursor-pointer ${
                       active
                         ? `${style.badgeClass} ring-1 ring-current`
                         : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[var(--text-primary)]'
@@ -473,7 +473,7 @@ export function CommandHub({
                       onChangeSortBy(sortBy === 'hot' ? 'newest' : 'hot'),
                     )
                   }
-                  className={`inline-flex h-8 items-center gap-1 rounded-lg border px-3 text-xs font-semibold transition-colors cursor-pointer ${
+                  className={`inline-flex h-8 shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border px-3 text-xs font-semibold transition-colors cursor-pointer ${
                     sortBy === 'hot'
                       ? 'border-orange-500/60 bg-orange-500/15 text-orange-500 dark:text-orange-300 ring-1 ring-orange-500/40'
                       : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-orange-500/40 hover:text-orange-400'
@@ -487,7 +487,7 @@ export function CommandHub({
           )}
 
           {/* BÊN PHẢI: 2 nút Dropdown gọn gàng (Sắp xếp ▾ | Bộ lọc ▾) + Bộ đếm nhẹ */}
-          <div className="flex items-center gap-2">
+          <div className="flex items-center justify-between gap-2 sm:justify-end">
             {isFilterPending && (
               <Loader2 className="size-3.5 animate-spin text-[var(--accent-primary)]" />
             )}
@@ -512,7 +512,7 @@ export function CommandHub({
                 </button>
 
                 {sortOpen && (
-                  <div className="absolute right-0 top-10 z-40 w-44 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-1.5 shadow-xl">
+                  <div className="absolute left-0 top-10 z-40 w-44 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-1.5 shadow-xl sm:left-auto sm:right-0">
                     {DROPDOWN_SORT_OPTIONS.map((opt) => {
                       const active = sortBy === opt.value;
                       return (
@@ -567,7 +567,7 @@ export function CommandHub({
                 </button>
 
                 {filterOpen && (
-                  <div className="absolute right-0 top-10 z-40 flex w-64 flex-col gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 shadow-xl">
+                  <div className="absolute right-0 top-10 z-40 flex w-64 max-w-[calc(100vw-2rem)] flex-col gap-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 shadow-xl">
                     {isTheatrical ? (
                       <div>
                         <p className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-[var(--text-secondary)]">

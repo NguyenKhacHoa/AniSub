@@ -48,12 +48,12 @@ export function ContinueWatchingShelf({
             {videos.length}
           </span>
         </div>
-        <span className="text-[11px] text-[var(--text-secondary)]">
+        <span className="hidden text-[11px] text-[var(--text-secondary)] sm:inline">
           Bấm vào để tua tiếp đúng vị trí đang dở
         </span>
       </div>
 
-      <div className="flex gap-3 overflow-x-auto pb-1">
+      <div className="scrollbar-clean flex snap-x snap-mandatory gap-3 overflow-x-auto pb-1">
         {videos.map((video) => {
           const percent = getProgressPercent(
             video.progress_seconds,

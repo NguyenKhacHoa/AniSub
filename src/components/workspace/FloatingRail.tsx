@@ -75,9 +75,11 @@ export function FloatingRail({
   const [expanded, setExpanded] = useState(false);
   const [themeMenuOpen, setThemeMenuOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [mobileAccountMenuOpen, setMobileAccountMenuOpen] = useState(false);
 
   const themeMenuRef = useRef<HTMLDivElement>(null);
   const accountMenuRef = useRef<HTMLDivElement>(null);
+  const mobileAccountMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     function handleOutside(e: MouseEvent) {
@@ -92,6 +94,12 @@ export function FloatingRail({
         !accountMenuRef.current.contains(e.target as Node)
       ) {
         setAccountMenuOpen(false);
+      }
+      if (
+        mobileAccountMenuRef.current &&
+        !mobileAccountMenuRef.current.contains(e.target as Node)
+      ) {
+        setMobileAccountMenuOpen(false);
       }
     }
     document.addEventListener('mousedown', handleOutside);
@@ -611,10 +619,229 @@ export function FloatingRail({
         </div>
       </aside>
 
-      {/* MOBILE (< md): Thanh Bottom Bar cố định */}
+      {/* MOBILE (< md): Thanh Top Header gọn (Logo + Chia sẻ + Kho Kênh + Theme + Menu Tài khoản) */}
+      <header
+        aria-label="Thanh tiêu đề di động AniSub"
+        className="relative z-30 flex h-13 shrink-0 items-center justify-between gap-2 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 pt-[env(safe-area-inset-top)] md:hidden"
+      >
+        <button
+          type="button"
+          onClick={() => {
+            if (onBrandReload) {
+              onBrandReload();
+            } else if (typeof window !== 'undefined') {
+              window.location.reload();
+            } else {
+              onChangeViewMode('cinema');
+            }
+          }}
+          title="AniSub — Bấm để tải lại trang mới nhất"
+          className="flex items-center gap-2 cursor-pointer"
+        >
+          <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-primary)] text-[var(--accent-foreground)]">
+            <Clapperboard className="size-4" />
+          </div>
+          <span className="text-sm font-semibold tracking-tight text-[var(--text-primary)]">
+            AniSub
+          </span>
+        </button>
+
+        <div className="flex items-center gap-1.5">
+          {authStatus === 'authenticated' && (
+            <button
+              type="button"
+              onClick={onOpenVault}
+              aria-label="Mở Kho Kênh"
+              title="Kho Kênh Đăng Ký"
+              className={`relative flex size-9 items-center justify-center rounded-xl border transition-colors cursor-pointer ${
+                isVaultOpen
+                  ? 'border-[var(--accent-primary)] bg-[var(--accent-soft)] text-[var(--accent-primary)]'
+                  : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)]'
+              }`}
+            >
+              <FolderKanban className="size-4" />
+              {selectedChannelCount > 0 && (
+                <span className="absolute -right-1 -top-1 flex min-w-4 items-center justify-center rounded-full bg-[var(--accent-primary)] px-1 text-[10px] font-bold tabular-nums text-[var(--accent-foreground)]">
+                  {selectedChannelCount > 99 ? '99+' : selectedChannelCount}
+                </span>
+              )}
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={async () => {
+              const shareUrl =
+                typeof window !== 'undefined' ? window.location.origin : '';
+              try {
+                if (typeof navigator !== 'undefined' && navigator.share) {
+                  await navigator.share({
+                    title: 'AniSub — Rạp Chiếu Phim Hoạt Hình',
+                    url: shareUrl,
+                  });
+                  return;
+                }
+                if (shareUrl && navigator.clipboard?.writeText) {
+                  await navigator.clipboard.writeText(shareUrl);
+                  toast.success('Đã sao chép link chia sẻ AniSub!');
+                }
+              } catch {
+                // Người dùng hủy hộp thoại share native
+              }
+            }}
+            aria-label="Chia sẻ link web AniSub"
+            title="Chia sẻ link AniSub"
+            className="flex size-9 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] cursor-pointer"
+          >
+            <Share2 className="size-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              const idx = ANISUB_THEMES.findIndex((t) => t.id === theme);
+              const next = ANISUB_THEMES[(idx + 1) % ANISUB_THEMES.length];
+              setTheme(next.id);
+              toast.info(`Đã chuyển giao diện: ${next.label}`);
+            }}
+            aria-label="Đổi màu giao diện"
+            title="Đổi giao diện Theme"
+            className="flex size-9 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] cursor-pointer"
+          >
+            <Palette className="size-4" />
+          </button>
+
+          <div className="relative" ref={mobileAccountMenuRef}>
+            <button
+              type="button"
+              onClick={() => {
+                if (authStatus === 'authenticated') {
+                  setMobileAccountMenuOpen((prev) => !prev);
+                } else {
+                  onNavigateLogin();
+                }
+              }}
+              aria-label={
+                authStatus === 'authenticated'
+                  ? 'Menu tài khoản'
+                  : 'Đăng nhập Google'
+              }
+              className="relative flex size-9 items-center justify-center rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-primary)] cursor-pointer"
+            >
+              {authStatus === 'authenticated' && userAvatarUrl ? (
+                <Image
+                  src={userAvatarUrl}
+                  alt={displayName}
+                  width={28}
+                  height={28}
+                  className="size-7 rounded-lg object-cover"
+                />
+              ) : (
+                <LogIn className="size-4 text-[var(--accent-primary)]" />
+              )}
+              {isAdmin && pendingRequestsCount > 0 && (
+                <span className="absolute -right-1 -top-1 flex size-4 items-center justify-center rounded-full bg-[var(--accent-primary)] text-[10px] font-bold text-[var(--accent-foreground)]">
+                  {pendingRequestsCount > 9 ? '9+' : pendingRequestsCount}
+                </span>
+              )}
+            </button>
+
+            {mobileAccountMenuOpen && authStatus === 'authenticated' && (
+              <div
+                role="menu"
+                aria-label="Menu tài khoản di động"
+                className="absolute right-0 top-11 z-50 w-64 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-elevated)] p-3 shadow-2xl"
+              >
+                <div className="flex items-center gap-2.5 border-b border-[var(--border-subtle)] pb-2.5">
+                  {userAvatarUrl ? (
+                    <Image
+                      src={userAvatarUrl}
+                      alt={displayName}
+                      width={32}
+                      height={32}
+                      className="size-8 shrink-0 rounded-lg object-cover"
+                    />
+                  ) : (
+                    <UserCircle2 className="size-8 shrink-0 text-[var(--text-secondary)]" />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-xs font-semibold text-[var(--text-primary)]">
+                      {displayName}
+                    </p>
+                    {userEmail && (
+                      <p className="truncate text-[11px] text-[var(--text-secondary)]">
+                        {userEmail}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="mt-2 flex flex-col gap-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileAccountMenuOpen(false);
+                      onChangeViewMode('continue');
+                    }}
+                    className="flex h-10 w-full items-center gap-2.5 rounded-xl px-2.5 text-left text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface)] cursor-pointer"
+                  >
+                    <Clock className="size-4 text-[var(--accent-primary)]" />
+                    <span>Đang Cày Dở</span>
+                  </button>
+
+                  {isAdmin && (
+                    <>
+                      <Link
+                        href="/admin"
+                        onClick={() => setMobileAccountMenuOpen(false)}
+                        className="flex h-10 w-full items-center justify-between gap-2.5 rounded-xl px-2.5 text-left text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface)] cursor-pointer"
+                      >
+                        <span className="flex items-center gap-2.5">
+                          <Shield className="size-4 text-[var(--accent-primary)]" />
+                          <span>Quản trị Admin</span>
+                        </span>
+                        {pendingRequestsCount > 0 && (
+                          <span className="rounded-md bg-[var(--accent-primary)] px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[var(--accent-foreground)]">
+                            {pendingRequestsCount}
+                          </span>
+                        )}
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMobileAccountMenuOpen(false);
+                          onOpenWhitelistModal();
+                        }}
+                        className="flex h-10 w-full items-center gap-2.5 rounded-xl px-2.5 text-left text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface)] cursor-pointer"
+                      >
+                        <Users className="size-4 text-[var(--accent-primary)]" />
+                        <span>Quản lý Whitelist</span>
+                      </button>
+                    </>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMobileAccountMenuOpen(false);
+                      onSignOut();
+                    }}
+                    className="flex h-10 w-full items-center gap-2.5 rounded-xl bg-rose-500/10 px-2.5 text-left text-xs font-medium text-rose-500 dark:text-rose-400 hover:bg-rose-500/15 cursor-pointer"
+                  >
+                    <LogOut className="size-4" />
+                    <span>Đăng xuất</span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </header>
+
+      {/* MOBILE (< md): Thanh Bottom Bar cố định đúng 5 tab chuẩn di động */}
       <nav
         aria-label="Điều hướng di động"
-        className="fixed inset-x-0 bottom-0 z-40 grid h-16 grid-cols-6 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)] pb-[env(safe-area-inset-bottom)] md:hidden"
+        className="fixed inset-x-0 bottom-0 z-40 grid min-h-16 grid-cols-5 border-t border-[var(--border-subtle)] bg-[var(--bg-surface)]/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden"
       >
         <button
           type="button"
@@ -622,30 +849,30 @@ export function FloatingRail({
           aria-current={
             viewMode === 'cinema' && !isVaultOpen ? 'page' : undefined
           }
-          className={`flex flex-col items-center justify-center gap-1 text-xs cursor-pointer ${
+          className={`flex flex-col items-center justify-center gap-1 py-1.5 text-[10px] leading-tight cursor-pointer ${
             viewMode === 'cinema' && !isVaultOpen
-              ? 'text-[var(--accent-primary)] font-medium'
+              ? 'text-[var(--accent-primary)] font-semibold'
               : 'text-[var(--text-secondary)]'
           }`}
         >
-          <Film className="size-5" />
-          <span>Rạp Phim</span>
+          <Film className="size-5 shrink-0" />
+          <span className="truncate">Rạp Phim</span>
         </button>
 
         <button
           type="button"
-          onClick={() => onChangeViewMode('explore')}
+          onClick={() => onChangeViewMode('theatrical')}
           aria-current={
-            viewMode === 'explore' && !isVaultOpen ? 'page' : undefined
+            viewMode === 'theatrical' && !isVaultOpen ? 'page' : undefined
           }
-          className={`flex flex-col items-center justify-center gap-1 text-xs cursor-pointer ${
-            viewMode === 'explore' && !isVaultOpen
-              ? 'text-[var(--accent-primary)] font-medium'
+          className={`flex flex-col items-center justify-center gap-1 py-1.5 text-[10px] leading-tight cursor-pointer ${
+            viewMode === 'theatrical' && !isVaultOpen
+              ? 'text-[var(--accent-primary)] font-semibold'
               : 'text-[var(--text-secondary)]'
           }`}
         >
-          <Compass className="size-5" />
-          <span>Khám phá</span>
+          <Clapperboard className="size-5 shrink-0" />
+          <span className="truncate">Chiếu Rạp</span>
         </button>
 
         <button
@@ -654,14 +881,30 @@ export function FloatingRail({
           aria-current={
             viewMode === 'facebook' && !isVaultOpen ? 'page' : undefined
           }
-          className={`flex flex-col items-center justify-center gap-1 text-xs cursor-pointer ${
+          className={`flex flex-col items-center justify-center gap-1 py-1.5 text-[10px] leading-tight cursor-pointer ${
             viewMode === 'facebook' && !isVaultOpen
-              ? 'text-[var(--accent-primary)] font-medium'
+              ? 'text-[var(--accent-primary)] font-semibold'
               : 'text-[var(--text-secondary)]'
           }`}
         >
-          <Tv2 className="size-5" />
-          <span>Phim FB</span>
+          <Tv2 className="size-5 shrink-0" />
+          <span className="truncate">Phim FB</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => onChangeViewMode('explore')}
+          aria-current={
+            viewMode === 'explore' && !isVaultOpen ? 'page' : undefined
+          }
+          className={`flex flex-col items-center justify-center gap-1 py-1.5 text-[10px] leading-tight cursor-pointer ${
+            viewMode === 'explore' && !isVaultOpen
+              ? 'text-[var(--accent-primary)] font-semibold'
+              : 'text-[var(--text-secondary)]'
+          }`}
+        >
+          <Compass className="size-5 shrink-0" />
+          <span className="truncate">Khám phá</span>
         </button>
 
         <button
@@ -670,72 +913,19 @@ export function FloatingRail({
           aria-current={
             viewMode === 'watch_later' && !isVaultOpen ? 'page' : undefined
           }
-          className={`relative flex flex-col items-center justify-center gap-1 text-xs cursor-pointer ${
+          className={`relative flex flex-col items-center justify-center gap-1 py-1.5 text-[10px] leading-tight cursor-pointer ${
             viewMode === 'watch_later' && !isVaultOpen
-              ? 'text-[var(--accent-primary)] font-medium'
+              ? 'text-[var(--accent-primary)] font-semibold'
               : 'text-[var(--text-secondary)]'
           }`}
         >
-          <Bookmark className="size-5" />
-          <span>Xem sau</span>
+          <Bookmark className="size-5 shrink-0" />
+          <span className="truncate">Xem sau</span>
           {watchLaterCount > 0 && (
-            <span className="absolute right-2.5 top-1.5 flex size-4 items-center justify-center rounded-full bg-amber-500 text-[10px] font-bold tabular-nums text-black">
+            <span className="absolute right-3 top-1.5 flex size-4 items-center justify-center rounded-full bg-amber-500 text-[10px] font-bold tabular-nums text-black">
               {watchLaterCount > 9 ? '9+' : watchLaterCount}
             </span>
           )}
-        </button>
-
-        {authStatus === 'authenticated' && (
-          <button
-            type="button"
-            onClick={onOpenVault}
-            className={`relative flex flex-col items-center justify-center gap-1 text-xs cursor-pointer ${
-              isVaultOpen
-                ? 'text-[var(--accent-primary)] font-medium'
-                : 'text-[var(--text-secondary)]'
-            }`}
-          >
-            <FolderKanban className="size-5" />
-            <span>Kho Kênh</span>
-          </button>
-        )}
-
-        <button
-          type="button"
-          onClick={() => {
-            const idx = ANISUB_THEMES.findIndex((t) => t.id === theme);
-            const next = ANISUB_THEMES[(idx + 1) % ANISUB_THEMES.length];
-            setTheme(next.id);
-          }}
-          className="flex flex-col items-center justify-center gap-1 text-xs text-[var(--text-secondary)] cursor-pointer"
-        >
-          <Palette className="size-5" />
-          <span>Theme</span>
-        </button>
-
-        <button
-          type="button"
-          onClick={() => {
-            if (authStatus === 'authenticated') {
-              onOpenWhitelistModal();
-            } else {
-              onNavigateLogin();
-            }
-          }}
-          className="flex flex-col items-center justify-center gap-1 text-xs text-[var(--text-secondary)] cursor-pointer"
-        >
-          {authStatus === 'authenticated' && userAvatarUrl ? (
-            <Image
-              src={userAvatarUrl}
-              alt={displayName}
-              width={20}
-              height={20}
-              className="size-5 rounded-full object-cover"
-            />
-          ) : (
-            <LogIn className="size-5" />
-          )}
-          <span>{authStatus === 'authenticated' ? 'Whitelist' : 'Đăng nhập'}</span>
         </button>
       </nav>
     </>

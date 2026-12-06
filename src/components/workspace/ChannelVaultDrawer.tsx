@@ -264,7 +264,7 @@ export function ChannelVaultDrawer({
         }`}
       >
         {/* 1. HEADER ĐÚNG 1 HÀNG NGANG DUY NHẤT */}
-        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-5 py-3.5">
+        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3.5 py-3 sm:px-5 sm:py-3.5">
           <div className="flex min-w-0 items-center gap-2.5">
             <div className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent-primary)]">
               <FolderKanban className="size-4" />
@@ -321,7 +321,12 @@ export function ChannelVaultDrawer({
               <RefreshCw
                 className={`mr-1.5 size-3.5 ${isSyncing ? 'animate-spin' : ''}`}
               />
-              <span>{isSyncing ? 'Đang lấy...' : 'Đồng bộ từ YouTube'}</span>
+              <span className="hidden sm:inline">
+                {isSyncing ? 'Đang lấy...' : 'Đồng bộ từ YouTube'}
+              </span>
+              <span className="sm:hidden">
+                {isSyncing ? 'Đang lấy...' : 'YouTube'}
+              </span>
             </Button>
 
             <button
@@ -380,7 +385,7 @@ export function ChannelVaultDrawer({
         )}
 
         {/* 2. THANH THỂ LOẠI MẢNH 1 DÒNG + POPOVER "+ Thêm thể loại" */}
-        <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/50 px-5 py-2.5">
+        <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/50 px-3.5 py-2 sm:px-5 sm:py-2.5">
           <span className="mr-1 text-xs font-medium text-[var(--text-secondary)]">
             Thể loại của bạn:
           </span>
@@ -409,7 +414,7 @@ export function ChannelVaultDrawer({
                     }}
                     title={`Xóa thể loại "${cat.name}"`}
                     aria-label={`Xóa thể loại ${cat.name}`}
-                    className="-mr-0.5 rounded p-0.5 opacity-0 transition-opacity hover:bg-black/20 group-hover/pill:opacity-100 focus:opacity-100 cursor-pointer"
+                    className="-mr-0.5 rounded p-0.5 opacity-75 transition-opacity hover:bg-black/20 sm:opacity-0 sm:group-hover/pill:opacity-100 focus:opacity-100 cursor-pointer"
                   >
                     <X className="size-3" />
                   </button>
@@ -575,7 +580,7 @@ export function ChannelVaultDrawer({
         </div>
 
         {/* 3. THANH TÌM KIẾM & THÊM KÊNH THỐNG NHẤT + 3 TAB DANH SÁCH */}
-        <div className="flex flex-col gap-3 border-b border-[var(--border-subtle)] px-5 py-3">
+        <div className="flex flex-col gap-2.5 border-b border-[var(--border-subtle)] px-3.5 py-2.5 sm:gap-3 sm:px-5 sm:py-3">
           <form
             onSubmit={(e) => {
               e.preventDefault();

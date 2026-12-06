@@ -178,7 +178,7 @@ const SeriesCard = React.memo(function SeriesCard({
               className={`absolute right-2 top-2 inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold shadow-sm transition-opacity cursor-pointer ${
                 isQueued
                   ? 'bg-emerald-600 text-white opacity-100'
-                  : 'bg-black/85 text-white opacity-0 hover:bg-[var(--accent-primary)] hover:text-[var(--accent-foreground)] group-hover:opacity-100 focus:opacity-100'
+                  : 'bg-black/80 text-white opacity-90 hover:bg-[var(--accent-primary)] hover:text-[var(--accent-foreground)] sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100'
               }`}
             >
               {isQueued ? (
@@ -186,7 +186,9 @@ const SeriesCard = React.memo(function SeriesCard({
               ) : (
                 <ListPlus className="size-3.5 shrink-0" />
               )}
-              <span>{isQueued ? 'Đã thêm' : '+ Hàng đợi'}</span>
+              <span className="hidden sm:inline">
+                {isQueued ? 'Đã thêm' : '+ Hàng đợi'}
+              </span>
             </button>
           )}
 

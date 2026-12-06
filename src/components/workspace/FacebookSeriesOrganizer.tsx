@@ -640,16 +640,16 @@ export function FacebookSeriesOrganizer({
       role="dialog"
       aria-modal="true"
       aria-label="Quản lý Bộ và Tập phim Facebook"
-      className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-5"
+      className="fixed inset-0 z-[60] flex items-center justify-center p-1.5 sm:p-5"
     >
       <div
         onClick={onClose}
         className="absolute inset-0 bg-black/65 backdrop-blur-sm"
       />
 
-      <div className="relative z-10 flex h-[86dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-2xl">
+      <div className="relative z-10 flex h-[94dvh] w-full max-w-5xl flex-col overflow-hidden rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-2xl sm:h-[86dvh]">
         {/* Header 1 dòng gọn gàng */}
-        <header className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[var(--border-subtle)] px-5 py-3.5">
+        <header className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3 py-2.5 sm:gap-2.5 sm:px-5 sm:py-3.5">
           <div className="flex items-center gap-2.5">
             <div className="flex size-8 items-center justify-center rounded-lg bg-[var(--accent-soft)] text-[var(--accent-primary)]">
               <Tv2 className="size-4" />
@@ -820,9 +820,9 @@ export function FacebookSeriesOrganizer({
         )}
 
         {/* Thân 2 cột: Trái (Danh sách Bộ phim FB) | Phải (Cấu hình Bộ & Danh sách Tập) */}
-        <div className="grid min-h-0 flex-1 grid-cols-1 md:grid-cols-12">
+        <div className="grid min-h-0 flex-1 grid-cols-1 overflow-y-auto md:grid-cols-12 md:overflow-hidden">
           {/* CỘT TRÁI: Danh sách Bộ phim FB */}
-          <aside className="flex min-h-0 flex-col border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/40 p-3.5 md:col-span-4 md:border-b-0 md:border-r">
+          <aside className="flex max-h-[28vh] min-h-0 flex-col border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/40 p-3 md:col-span-4 md:max-h-none md:border-b-0 md:border-r md:p-3.5">
             <div className="mb-2.5 flex flex-wrap items-center justify-between gap-1.5">
               <span className="text-xs font-semibold text-[var(--text-primary)]">
                 Danh sách bộ ({seriesNames.length})

@@ -3244,7 +3244,7 @@ export function UnifiedCinemaWorkspace({
   );
 
   return (
-    <div className="flex h-dvh w-full overflow-hidden bg-[var(--bg-canvas)] p-2 pb-18 md:gap-3 md:p-3 md:pb-3">
+    <div className="flex h-dvh w-full flex-col overflow-hidden bg-[var(--bg-canvas)] md:flex-row md:gap-3 md:p-3">
       <FloatingRail
         viewMode={viewMode}
         onChangeViewMode={handleChangeViewMode}
@@ -3266,7 +3266,7 @@ export function UnifiedCinemaWorkspace({
 
       <main
         ref={mainScrollRef}
-        className="flex min-w-0 flex-1 flex-col gap-3 overflow-y-auto pr-0.5"
+        className="flex min-w-0 flex-1 flex-col gap-3 overflow-x-hidden overflow-y-auto overscroll-y-contain px-2.5 pt-2.5 pb-[calc(4.75rem+env(safe-area-inset-bottom))] md:p-0 md:pr-0.5"
       >
         <div ref={theaterStageRef}>
           {activeVideo && (

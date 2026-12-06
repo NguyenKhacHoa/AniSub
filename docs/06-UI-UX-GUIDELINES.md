@@ -10,7 +10,10 @@ Toàn bộ trải nghiệm rạp chiếu phim được hợp nhất trên **1 m�
 
 ### 1.1. Thanh Điều Hướng Nổi Thu Gọn (Collapsible Floating Rail)
 - **Desktop / Tablet (`md` trở lên):** Thanh nổi cạnh trái rộng `64px` (có nút mở rộng lên `224px`), bo góc `16px`, đặt trên nền `--bg-surface` với viền `--border-subtle`.
-- **Mobile (`< md`):** Tự động chuyển thành thanh **Bottom Bar** cố định dưới đáy màn hình (`h-16`, `pb-[env(safe-area-inset-bottom)]`).
+- **Mobile (`< md`):**
+  - **Mobile Top Header (`h-13`, `pt-[env(safe-area-inset-top)]`):** Logo AniSub (bấm tải lại bản mới nhất) bên trái; bên phải gồm nút **Kho Kênh**, **Chia sẻ link** (hỗ trợ Web Share API native), **Đổi Theme** và **Avatar / Menu Tài khoản** (chứa *Đang Cày Dở*, *Quản trị Admin*, *Whitelist* và *Đăng xuất*).
+  - **Mobile Bottom Bar (`min-h-16`, `grid-cols-5`, `pb-[env(safe-area-inset-bottom)]`):** Cố định đúng 5 tab cốt lõi (*Rạp Phim*, *Chiếu Rạp*, *Phim FB*, *Khám phá*, *Xem sau*), vùng cuộn chính chừa `pb-[calc(4.75rem+env(safe-area-inset-bottom))]` + `overflow-x-hidden` chống cuộn ngang.
+  - **Tối ưu thao tác cảm ứng:** Input tìm kiếm `text-base sm:text-sm` (chống iOS Safari tự zoom), thanh thể loại & cụm nút trượt ngang 1 dòng (`overflow-x-auto scrollbar-clean`), Floating Miniplayer tự co dãn an toàn theo chiều ngang màn hình (`left-2 right-2 bottom-[calc(4.5rem+env(safe-area-inset-bottom))]`), nút tác vụ trên thẻ phim & pill thể loại hiển thị thân thiện trên thiết bị không có hover.
 - **Thành phần bên trong:**
   1. Logo **AniSub**: Bấm để tải lại toàn trang (`window.location.reload()` giúp PWA nhận ngay bản deploy Vercel mới nhất mà không cần đóng/mở lại app).
   2. **Chỉ giữ đúng 2 nhóm điều hướng cốt lõi** (xóa bỏ hoàn toàn danh sách `THỂ LOẠI` ở cột trái để tránh lặp lại với thanh lọc ngang):

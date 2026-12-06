@@ -218,7 +218,7 @@ const MovieCard = React.memo(function MovieCard({
                 className={`inline-flex h-7 items-center gap-1 rounded-lg px-2 text-[11px] font-semibold transition-opacity cursor-pointer ${
                   isQueued
                     ? 'bg-emerald-600 text-white opacity-100 shadow-md'
-                    : 'bg-black/85 text-white/95 opacity-0 hover:bg-[var(--accent-primary)] hover:text-[var(--accent-foreground)] group-hover:opacity-100 focus:opacity-100'
+                    : 'bg-black/80 text-white/95 opacity-90 hover:bg-[var(--accent-primary)] hover:text-[var(--accent-foreground)] sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100'
                 }`}
               >
                 {isQueued ? (
@@ -249,7 +249,7 @@ const MovieCard = React.memo(function MovieCard({
                 className={`flex size-7 items-center justify-center rounded-lg transition-opacity cursor-pointer ${
                   isWatchLater
                     ? 'bg-amber-500 text-black shadow-md opacity-100'
-                    : 'bg-black/85 text-white/90 opacity-0 hover:bg-black hover:text-white group-hover:opacity-100 focus:opacity-100'
+                    : 'bg-black/80 text-white/90 opacity-90 hover:bg-black hover:text-white sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100'
                 }`}
               >
                 <Bookmark

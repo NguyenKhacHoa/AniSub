@@ -733,7 +733,7 @@ export function TheaterStage({
       className={
         isMinimized
           ? 'pointer-events-none h-0 overflow-visible border-0 bg-transparent p-0'
-          : 'rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3.5 transition-all duration-300 sm:p-4'
+          : 'rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5 transition-all duration-300 sm:p-4'
       }
     >
       {/* Thanh điều khiển trên cùng của Theater Stage */}
@@ -741,24 +741,24 @@ export function TheaterStage({
         className={
           isMinimized
             ? 'hidden'
-            : 'mb-3 flex flex-wrap items-center justify-between gap-2'
+            : 'mb-2.5 flex flex-wrap items-center justify-between gap-2 sm:mb-3'
         }
       >
-        <div className="flex items-center gap-2">
+        <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
           {genreStyle && (
             <span
-              className={`inline-flex items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-medium ${genreStyle.badgeClass}`}
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-md border px-2 py-0.5 text-xs font-medium ${genreStyle.badgeClass}`}
             >
               <span className={`size-1.5 rounded-full ${genreStyle.dotClass}`} />
               <span>{genreStyle.label}</span>
             </span>
           )}
           {currentEpisodeBadge && (
-            <span className="rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-0.5 text-xs font-medium tabular-nums text-[var(--text-primary)]">
+            <span className="shrink-0 rounded-md border border-[var(--border-subtle)] bg-[var(--bg-elevated)] px-2 py-0.5 text-xs font-medium tabular-nums text-[var(--text-primary)]">
               {currentEpisodeBadge}
             </span>
           )}
-          <span className="text-xs text-[var(--text-secondary)]">
+          <span className="truncate text-xs text-[var(--text-secondary)]">
             {activeSeries?.seriesTitle ||
               video.series_name ||
               video.channel_title ||
@@ -766,7 +766,7 @@ export function TheaterStage({
           </span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
           {/* Nút Hàng đợi (N) */}
           <Button
             type="button"
@@ -790,8 +790,13 @@ export function TheaterStage({
                   : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
             }`}
           >
-            <ListOrdered className="mr-1.5 size-3.5" />
-            <span>Hàng đợi ({watchQueue.length})</span>
+            <ListOrdered className="size-3.5 sm:mr-1.5" />
+            <span className="hidden sm:inline">Hàng đợi ({watchQueue.length})</span>
+            {watchQueue.length > 0 && (
+              <span className="ml-1 text-[11px] font-bold tabular-nums sm:hidden">
+                {watchQueue.length}
+              </span>
+            )}
           </Button>
 
           {onToggleWatchLater && (
@@ -808,19 +813,19 @@ export function TheaterStage({
                 }
               }}
               title={isWatchLater ? 'Xóa khỏi Xem sau' : 'Lưu vào Xem sau'}
-              className={`h-8 rounded-lg border px-2.5 text-xs font-medium cursor-pointer ${isWatchLater
+              className={`h-8 rounded-lg border px-2 text-xs font-medium cursor-pointer sm:px-2.5 ${isWatchLater
                 ? 'border-amber-500/50 bg-amber-500/15 text-amber-500 dark:text-amber-300'
                 : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
             >
               {isTogglingWatchLater ? (
-                <Loader2 className="mr-1.5 size-3.5 animate-spin" />
+                <Loader2 className="size-3.5 animate-spin sm:mr-1.5" />
               ) : (
                 <Bookmark
-                  className={`mr-1.5 size-3.5 ${isWatchLater ? 'fill-current' : ''}`}
+                  className={`size-3.5 sm:mr-1.5 ${isWatchLater ? 'fill-current' : ''}`}
                 />
               )}
-              <span>
+              <span className="hidden sm:inline">
                 {isTogglingWatchLater
                   ? 'Đang lưu...'
                   : isWatchLater
@@ -836,10 +841,10 @@ export function TheaterStage({
               variant="outline"
               onClick={onMinimize}
               title="Thu nhỏ xuống Trình phát nổi (Miniplayer) để lướt chọn phim khác"
-              className="h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              className="h-8 rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer sm:px-2.5"
             >
-              <PictureInPicture2 className="mr-1.5 size-3.5" />
-              <span>Thu nhỏ</span>
+              <PictureInPicture2 className="size-3.5 sm:mr-1.5" />
+              <span className="hidden sm:inline">Thu nhỏ</span>
             </Button>
           )}
 
@@ -848,7 +853,7 @@ export function TheaterStage({
             variant="outline"
             onClick={() => setIsTheaterWide((prev) => !prev)}
             title="Chế độ Rạp rộng (Phím T)"
-            className={`h-8 rounded-lg border-[var(--border-subtle)] px-2.5 text-xs font-medium cursor-pointer ${isTheaterWide
+            className={`hidden h-8 rounded-lg border-[var(--border-subtle)] px-2.5 text-xs font-medium cursor-pointer lg:inline-flex ${isTheaterWide
               ? 'bg-[var(--accent-soft)] text-[var(--accent-primary)] border-[var(--accent-primary)]'
               : 'bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
@@ -866,10 +871,10 @@ export function TheaterStage({
             variant="outline"
             onClick={handleToggleFullscreen}
             title="Toàn màn hình (Phím F)"
-            className="h-8 rounded-lg border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2.5 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+            className="h-8 rounded-lg border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-2 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer sm:px-2.5"
           >
-            <Maximize2 className="mr-1.5 size-3.5" />
-            <span>Full Screen (F)</span>
+            <Maximize2 className="size-3.5 sm:mr-1.5" />
+            <span className="hidden sm:inline">Full Screen (F)</span>
           </Button>
 
           <button
@@ -927,7 +932,7 @@ export function TheaterStage({
               ref={fullscreenContainerRef}
               className={
                 effectiveMiniPlayer
-                  ? 'pointer-events-auto fixed bottom-20 right-4 z-50 flex w-[340px] flex-col overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-2xl sm:w-[360px] md:bottom-4'
+                  ? 'pointer-events-auto fixed left-2 right-2 bottom-[calc(4.5rem+env(safe-area-inset-bottom))] z-50 flex w-auto flex-col overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] shadow-2xl sm:left-auto sm:right-4 sm:w-[360px] md:bottom-4'
                   : 'relative size-full overflow-hidden rounded-xl bg-black'
               }
             >
