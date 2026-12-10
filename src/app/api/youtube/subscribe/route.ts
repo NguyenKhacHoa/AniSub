@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { createAdminClient, createClient } from '@/lib/supabase/server';
 import { verifyWhitelistedUser } from '@/lib/auth/whitelist';
+import { sanitizePlainText, validateAllowedMediaUrl } from '@/lib/security';
 import { syncAllChannelVideos } from '@/lib/youtube/channel-sync';
 import { loadWorkspaceDataForUser } from '@/lib/workspace/loader';
 import { PRIMARY_GENRE_OPTIONS, type PrimaryGenreTag } from '@/types/workspace';
@@ -31,19 +32,32 @@ async function resolveYouTubeChannelIdentifier(
   let candidateId: string | null = null;
   let candidateHandle: string | null = null;
 
-  // 1. Kiểm tra nếu là URL YouTube
-  if (/^https?:\/\//i.test(trimmed) || /youtube\.com\//i.test(trimmed)) {
-    const channelMatch = trimmed.match(/\/channel\/(UC[\w-]{20,28})/i);
+  // 1. Kiểm tra nếu là URL hoặc có chứa scheme -> bắt buộc đi qua validateAllowedMediaUrl (chống javascript:, data:, domain giả mạo)
+  const looksLikeUrlOrScheme =
+    /^[a-z][a-z0-9+.-]*:/i.test(trimmed) ||
+    /^(?:www\.|m\.)?(?:youtube\.com|youtu\.be)\//i.test(trimmed) ||
+    trimmed.includes('/') ||
+    trimmed.includes('.');
+
+  if (looksLikeUrlOrScheme && !trimmed.startsWith('@')) {
+    const validatedUrl = validateAllowedMediaUrl(trimmed, 'youtube');
+    if (!validatedUrl) {
+      return null;
+    }
+    const cleanPath = validatedUrl.pathname;
+    const channelMatch = cleanPath.match(/\/channel\/(UC[\w-]{20,28})/i);
     if (channelMatch?.[1]) {
       candidateId = channelMatch[1];
     } else {
-      const handleMatch = trimmed.match(/\/@([\w.-]+)/i);
+      const handleMatch = cleanPath.match(/\/@([\w.-]+)/i);
       if (handleMatch?.[1]) {
         candidateHandle = `@${handleMatch[1]}`;
       } else {
-        const customMatch = trimmed.match(/\/(?:c|user)\/([\w.-]+)/i);
+        const customMatch = cleanPath.match(/\/(?:c|user)\/([\w.-]+)/i);
         if (customMatch?.[1]) {
           candidateHandle = customMatch[1];
+        } else {
+          return null;
         }
       }
     }
@@ -54,6 +68,8 @@ async function resolveYouTubeChannelIdentifier(
   } else {
     candidateHandle = `@${trimmed}`;
   }
+
+  const safeFallbackTitle = sanitizePlainText(fallbackTitle, 120) || undefined;
 
   if (!apiKey) {
     if (candidateId) {
@@ -83,7 +99,7 @@ async function resolveYouTubeChannelIdentifier(
     const snip = item.snippet;
     return {
       channelId: item.id,
-      title: snip?.title || fallbackTitle || item.id,
+      title: sanitizePlainText(snip?.title || safeFallbackTitle || item.id, 120) || item.id,
       thumbnailUrl:
         snip?.thumbnails?.high?.url ||
         snip?.thumbnails?.medium?.url ||

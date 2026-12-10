@@ -1,11 +1,14 @@
 import crypto from 'crypto';
 import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/server';
-import { verifyWhitelistedUser } from '@/lib/auth/whitelist';
+import { requireAdmin } from '@/lib/auth/require-admin';
+import { createBookmarkletToken } from '@/lib/auth/bookmarklet-token';
 import {
-  createBookmarkletToken,
-  verifyBookmarkletToken,
-} from '@/lib/auth/bookmarklet-token';
+  safeCompareSecret,
+  sanitizePlainText,
+  validateAllowedMediaUrl,
+} from '@/lib/security';
+import { persistThumbnailToStorage } from '@/lib/supabase/storage';
 import {
   analyzeSeriesCoverage,
   cleanSeriesTitleFromMetadata,
@@ -59,19 +62,19 @@ export async function OPTIONS() {
 }
 
 /**
- * GET /api/videos/import-facebook — Trả về token cá nhân đã ký HMAC để sinh nút Bookmarklet 1-Click.
+ * GET /api/videos/import-facebook — Trả về token cá nhân đã ký HMAC để sinh nút Bookmarklet 1-Click (chỉ dành cho Admin).
  */
-export async function GET() {
-  const auth = await verifyWhitelistedUser();
-  if (!auth.allowed || !auth.userId) {
-    return withCors(NextResponse.json({ error: 'Forbidden' }, { status: 403 }));
+export async function GET(request: Request) {
+  const adminGuard = await requireAdmin(request);
+  if (!adminGuard.ok) {
+    return withCors(adminGuard.response);
   }
 
-  const token = createBookmarkletToken(auth.userId);
+  const token = createBookmarkletToken(adminGuard.userId);
   return withCors(
     NextResponse.json({
       token,
-      userId: auth.userId,
+      userId: adminGuard.userId,
     }),
   );
 }
@@ -179,19 +182,13 @@ export function normalizeFacebookVideoUrl(rawUrl: string): {
   canonicalUrl: string;
   videoId: string;
 } | null {
-  const trimmed = rawUrl.trim();
-  if (!trimmed) return null;
+  const initialValidated = validateAllowedMediaUrl(rawUrl, 'facebook');
+  if (!initialValidated) return null;
 
-  let parsed: URL;
-  try {
-    parsed = new URL(
-      /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`,
-    );
-  } catch {
-    return null;
-  }
+  let parsed = initialValidated;
 
   // Tự động giải mã link redirect trung gian của Facebook: l.facebook.com/l.php?u=...
+  // Sau khi giải mã PHẢI validate lại hostname bằng validateAllowedMediaUrl để chống open-redirect/XSS
   for (let depth = 0; depth < 2; depth += 1) {
     const h = parsed.hostname.toLowerCase();
     if (
@@ -199,26 +196,16 @@ export function normalizeFacebookVideoUrl(rawUrl: string): {
       parsed.pathname.toLowerCase().startsWith('/l.php')
     ) {
       const inner = parsed.searchParams.get('u')?.trim();
-      if (!inner) break;
-      try {
-        parsed = new URL(inner);
-      } catch {
-        return null;
-      }
+      if (!inner) return null;
+      const innerValidated = validateAllowedMediaUrl(inner, 'facebook');
+      if (!innerValidated) return null;
+      parsed = innerValidated;
     } else {
       break;
     }
   }
 
   const host = parsed.hostname.toLowerCase();
-  const isFacebookDomain =
-    host === 'facebook.com' ||
-    host.endsWith('.facebook.com') ||
-    host === 'fb.com' ||
-    host.endsWith('.fb.com') ||
-    host === 'fb.watch' ||
-    host.endsWith('.fb.watch');
-  if (!isFacebookDomain) return null;
 
   const path = parsed.pathname;
   const watchV = parsed.searchParams.get('v')?.trim();
@@ -474,29 +461,41 @@ export function planSmartDeltaFacebookRows(params: {
     const effectiveHubUrl =
       params.sourceHubUrl || inherited?.sourceHubUrl || null;
 
+    const safeSeriesName =
+      sanitizePlainText(effectiveSeriesName, 200) ||
+      'Video Facebook chưa phân loại';
     const persistedLabel =
-      entry.episodeLabel || `Tập ${entry.episodeNumber ?? idx + 1}`;
-    const displayTitle = entry.episodeLabel
-      ? `${effectiveSeriesName} — ${entry.episodeLabel}`
+      sanitizePlainText(
+        entry.episodeLabel || `Tập ${entry.episodeNumber ?? idx + 1}`,
+        60,
+      ) || `Tập ${entry.episodeNumber ?? idx + 1}`;
+    const rawDisplayTitle = entry.episodeLabel
+      ? `${safeSeriesName} — ${persistedLabel}`
       : entry.userPrefix &&
           cleanSeriesTitleFromMetadata(entry.userPrefix).length >= 3
         ? entry.userPrefix
-        : `${effectiveSeriesName} — Tập ${entry.episodeNumber ?? idx + 1}`;
+        : `${safeSeriesName} — Tập ${entry.episodeNumber ?? idx + 1}`;
+    const displayTitle =
+      sanitizePlainText(rawDisplayTitle, 260) || safeSeriesName;
+    const safeDescription = sanitizePlainText(
+      entry.ogDescription || `Nguồn Facebook: ${entry.finalUrl}`,
+      600,
+    );
 
-    newSeriesNameSet.add(effectiveSeriesName);
+    newSeriesNameSet.add(safeSeriesName);
 
     newRowsToInsert.push({
       video_id: entry.videoId,
       channel_id: effectiveChannelId,
       title: displayTitle,
-      description: entry.ogDescription || `Nguồn Facebook: ${entry.finalUrl}`,
+      description: safeDescription,
       thumbnail_url: effectiveThumb,
       published_at: new Date(params.baseTimeMs + idx * 1000).toISOString(),
       duration_seconds: entry.durationSeconds || 0,
       is_short: false,
       video_type: 'episode',
       detected_genre: effectiveGenre,
-      series_name: effectiveSeriesName,
+      series_name: safeSeriesName,
       episode_number: entry.episodeNumber ?? idx + 1,
       episode_label: persistedLabel,
       playlist_position: entry.episodeNumber ?? idx + 1,
@@ -539,54 +538,27 @@ export async function POST(request: Request) {
     );
   }
 
-  // 1. Xác thực quyền Admin (Chỉ chủ sở hữu / ADMIN_EMAIL mới được nhập phim Facebook vào kho dùng chung)
+  // 1. Xác thực quyền Admin qua server-side guard `requireAdmin(request)` (403 Forbidden ngay nếu không phải Admin)
   let resolvedUserId: string | null = null;
-  let isAuthorizedAdmin = false;
   const authHeader = request.headers.get('authorization') ?? '';
   const bearerToken = authHeader.toLowerCase().startsWith('bearer ')
     ? authHeader.slice(7).trim()
-    : (request.headers.get('x-anisub-token')?.trim() ?? '');
+    : '';
+  const cronSecret = process.env.CRON_SECRET?.trim();
 
-  if (bearerToken) {
-    const cronSecret = process.env.CRON_SECRET?.trim();
-    if (cronSecret && bearerToken === cronSecret && body.userId?.trim()) {
-      resolvedUserId = body.userId.trim();
-      isAuthorizedAdmin = true;
-    } else {
-      const tokenUserId = verifyBookmarkletToken(bearerToken);
-      if (tokenUserId) {
-        resolvedUserId = tokenUserId;
-        isAuthorizedAdmin = true;
-      }
+  if (
+    cronSecret &&
+    bearerToken &&
+    safeCompareSecret(bearerToken, cronSecret) &&
+    body.userId?.trim()
+  ) {
+    resolvedUserId = body.userId.trim();
+  } else {
+    const adminGuard = await requireAdmin(request);
+    if (!adminGuard.ok) {
+      return withCors(adminGuard.response);
     }
-  }
-
-  if (!resolvedUserId) {
-    const sessionAuth = await verifyWhitelistedUser();
-    if (sessionAuth.allowed && sessionAuth.userId) {
-      if (!sessionAuth.isAdmin) {
-        return withCors(
-          NextResponse.json(
-            {
-              error:
-                'Chỉ Quản trị viên (Admin) mới có quyền thêm phim vào kho chung.',
-            },
-            { status: 403 },
-          ),
-        );
-      }
-      resolvedUserId = sessionAuth.userId;
-      isAuthorizedAdmin = true;
-    }
-  }
-
-  if (!resolvedUserId || !isAuthorizedAdmin) {
-    return withCors(
-      NextResponse.json(
-        { error: 'Chỉ Quản trị viên (Admin) mới có quyền thực hiện thao tác này.' },
-        { status: 403 },
-      ),
-    );
+    resolvedUserId = adminGuard.userId;
   }
 
   const rawItems = Array.isArray(body.items) ? body.items : [];
@@ -921,6 +893,7 @@ export async function POST(request: Request) {
   });
 
   // Kế thừa ảnh bìa từ bất kỳ tập nào đã có ảnh trong cùng bộ phim (ưu tiên tập cùng lô -> tập cũ trong DB cùng bộ)
+  // Đồng thời tự động tải & lưu ảnh CDN tạm của Facebook (`fbcdn.net`) sang Supabase Storage (`thumbnails`) vĩnh viễn!
   const thumbBySeriesSlug = new Map<string, string>();
   for (const r of resolvedItems) {
     if (r.thumbnailUrl && !thumbBySeriesSlug.has(r.unifiedSeriesSlug)) {
@@ -932,6 +905,24 @@ export async function POST(request: Request) {
     const existingSlug = normalizeSeriesSlug(existing.series_name);
     if (existingSlug && !thumbBySeriesSlug.has(existingSlug)) {
       thumbBySeriesSlug.set(existingSlug, existing.thumbnail_url);
+    }
+  }
+
+  // Persist mỗi ảnh bìa đại diện bộ phim lên Supabase Storage 1 lần duy nhất (chạy song song theo bộ)
+  await Promise.all(
+    Array.from(thumbBySeriesSlug.entries()).map(async ([slug, rawThumb]) => {
+      const permanentUrl = await persistThumbnailToStorage(rawThumb, slug);
+      if (permanentUrl) {
+        thumbBySeriesSlug.set(slug, permanentUrl);
+      }
+    }),
+  );
+
+  // Đồng bộ URL ảnh vĩnh viễn cho các tập trong lô (tránh lưu lại link fbcdn.net tạm thời)
+  for (const r of resolvedItems) {
+    const persistedSeriesThumb = thumbBySeriesSlug.get(r.unifiedSeriesSlug);
+    if (persistedSeriesThumb) {
+      r.thumbnailUrl = persistedSeriesThumb;
     }
   }
 

@@ -37,6 +37,9 @@ const mockVerifyWhitelistedUser = vi.fn();
 const mockFrom = vi.fn();
 
 vi.mock('@/lib/auth/whitelist', () => ({
+  getAdminEmail: () => 'hoa590472@gmail.com',
+  isAdminEmail: (email: string | null | undefined) =>
+    (email ?? '').trim().toLowerCase() === 'hoa590472@gmail.com',
   verifyWhitelistedUser: (...args: unknown[]) =>
     mockVerifyWhitelistedUser(...args),
   verifyAdminUser: (...args: unknown[]) =>

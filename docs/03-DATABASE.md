@@ -2,6 +2,12 @@
 
 Chạy toàn bộ đoạn mã SQL dưới đây trong **Supabase SQL Editor** để khởi tạo cấu trúc bảng, phân quyền bảo mật (RLS) và kích hoạt tính năng Realtime.
 
+> **Lưu ý Bảo mật (Security Hardening):**
+> - Toàn bộ thao tác ghi/sửa/xóa trên Kho Phim FB dùng chung (`source_platform = 'facebook'`) và quản trị hệ thống đều được khóa chặt ở tầng server bằng `requireAdmin(request)` (đối chiếu `ADMIN_EMAIL`, trả `403 Forbidden` cho non-Admin).
+> - `SUPABASE_SERVICE_ROLE_KEY`, `YOUTUBE_API_KEY`, và `CRON_SECRET` tuyệt đối chỉ tồn tại ở Server-side (không dùng tiền tố `NEXT_PUBLIC_`).
+> - Toàn bộ văn bản (`title`, `series_name`, `channel_title`, `episode_label`) đều được làm sạch thẻ HTML (`sanitizePlainText`) và URL đều được kiểm tra allowlist hostname (`validateAllowedMediaUrl`) trước khi lưu vào PostgreSQL.
+> - **Supabase Storage Bucket (`thumbnails`):** Bucket công khai (`public: true`, giới hạn 5MB/ảnh, định dạng `image/jpeg`, `image/png`, `image/webp`) được tự động khởi tạo bởi `persistThumbnailToStorage` (`src/lib/supabase/storage.ts`) để lưu trữ vĩnh viễn ảnh bìa phim Facebook tại `fb/<series_slug>.<ext>`, tránh lỗi hết hạn chữ ký `oe=` của CDN `fbcdn.net`.
+
 ```sql
 -- 1. Bảng Whitelist Email được phép truy cập hệ thống
 CREATE TABLE public.allowed_emails (

@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/server';
+import { safeCompareSecret } from '@/lib/security';
 import { fetchVideoDetailsByIds } from '@/lib/youtube/api';
 import {
   syncChannelPlaylistsTail,
@@ -50,36 +51,24 @@ function isAuthorizedCronRequest(request: Request): {
   reason?: string;
 } {
   const configuredSecret = process.env.CRON_SECRET?.trim();
+  if (!configuredSecret) {
+    return {
+      ok: false,
+      reason: 'CRON_SECRET chưa được cấu hình trên máy chủ',
+    };
+  }
+
   const authHeader = request.headers.get('authorization')?.trim() ?? '';
-  const bearerToken = authHeader.startsWith('Bearer ')
-    ? authHeader.slice(7).trim()
-    : '';
-  const headerSecret = request.headers.get('x-cron-secret')?.trim() ?? '';
-  const urlSecret =
-    new URL(request.url).searchParams.get('secret')?.trim() ?? '';
-  const providedSecret = bearerToken || headerSecret || urlSecret;
-
-  if (configuredSecret) {
-    if (providedSecret && providedSecret === configuredSecret) {
-      return { ok: true };
-    }
-    return { ok: false, reason: 'Invalid or missing CRON_SECRET Bearer token' };
+  if (!authHeader.startsWith('Bearer ')) {
+    return { ok: false, reason: 'Thiếu header Authorization: Bearer <CRON_SECRET>' };
   }
 
-  if (process.env.NODE_ENV !== 'production') {
-    return { ok: true };
-  }
-  if (
-    request.headers.get('x-vercel-cron') === '1' ||
-    providedSecret.length > 0
-  ) {
+  const bearerToken = authHeader.slice(7).trim();
+  if (safeCompareSecret(bearerToken, configuredSecret)) {
     return { ok: true };
   }
 
-  return {
-    ok: false,
-    reason: 'CRON_SECRET chưa được cấu hình trên môi trường production',
-  };
+  return { ok: false, reason: 'Invalid CRON_SECRET Bearer token' };
 }
 
 /**

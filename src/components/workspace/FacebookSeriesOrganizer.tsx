@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   X,
   Plus,
@@ -20,6 +20,8 @@ import {
   AlertTriangle,
   Star,
   Clock,
+  Upload,
+  Loader2,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
@@ -107,6 +109,13 @@ export function FacebookSeriesOrganizer({
   const [newSeriesCategory, setNewSeriesCategory] = useState('');
   const [newSeriesThumb, setNewSeriesThumb] = useState('');
   const [isRescanning, setIsRescanning] = useState(false);
+  const [isRefreshingThumb, setIsRefreshingThumb] = useState(false);
+  const [isUploadingThumb, setIsUploadingThumb] = useState(false);
+  const [bulkThumbProgress, setBulkThumbProgress] = useState<{
+    current: number;
+    total: number;
+  } | null>(null);
+  const thumbFileInputRef = useRef<HTMLInputElement>(null);
 
   // SINGLE SOURCE OF TRUTH: dùng chung `groupFacebookVideosIntoSeries` với Sảnh Kho Phim FB
   // để số bộ và danh sách tập trong Modal khớp 100% với ngoài Sảnh.
@@ -257,6 +266,23 @@ export function FacebookSeriesOrganizer({
         return (a.episodeNumber ?? 99999) - (b.episodeNumber ?? 99999);
       });
   }, [effectiveDrafts, activeSeriesName]);
+
+  // Danh sách các bộ phim đang có ảnh tạm Facebook (`fbcdn.net` / `fbsbx.com`) hoặc thiếu ảnh bìa cần khôi phục sang Supabase Storage
+  const brokenThumbSeriesList = useMemo(() => {
+    const result: string[] = [];
+    for (const name of seriesNames) {
+      if (!name || name === UNGROUPED_SERIES_KEY) continue;
+      const eps = effectiveDrafts.filter(
+        (d) => !d.deleted && (d.seriesName || UNGROUPED_SERIES_KEY) === name,
+      );
+      if (eps.length === 0) continue;
+      const thumb = eps.find((e) => e.thumbnailUrl.trim())?.thumbnailUrl.trim() || '';
+      if (!thumb || /(?:fbcdn\.net|fbsbx\.com)/i.test(thumb)) {
+        result.push(name);
+      }
+    }
+    return result;
+  }, [seriesNames, effectiveDrafts]);
 
   if (!open) return null;
 
@@ -598,6 +624,181 @@ export function FacebookSeriesOrganizer({
     }
   };
 
+  const applyNewSeriesThumbnailLocally = (
+    targetSeriesName: string,
+    newUrl: string,
+  ) => {
+    const targetVideos = effectiveDrafts.filter(
+      (d) =>
+        !d.deleted &&
+        (d.seriesName || UNGROUPED_SERIES_KEY) === targetSeriesName,
+    );
+    setDrafts((prev) => {
+      const base = prev.length > 0 ? prev : effectiveDrafts;
+      return base.map((d) =>
+        !d.deleted &&
+        (d.seriesName || UNGROUPED_SERIES_KEY) === targetSeriesName
+          ? { ...d, thumbnailUrl: newUrl }
+          : d,
+      );
+    });
+    if (onOptimisticPatch && targetVideos.length > 0) {
+      onOptimisticPatch(
+        targetVideos.map((d) => ({
+          videoId: d.videoId,
+          seriesName:
+            d.seriesName === UNGROUPED_SERIES_KEY ? null : d.seriesName,
+          episodeNumber: d.episodeNumber,
+          episodeLabel: d.episodeLabel || null,
+          playlistPosition: d.playlistPosition,
+          category: d.category || null,
+          channelTitle: d.channelTitle || null,
+          thumbnailUrl: newUrl,
+          sourceHubUrl: d.sourceHubUrl || null,
+          mergeWithYoutube: d.mergeWithYoutube,
+        })),
+      );
+    }
+  };
+
+  const handleRefreshActiveThumbnail = async () => {
+    if (
+      !activeSeriesName ||
+      activeSeriesName === UNGROUPED_SERIES_KEY ||
+      isRefreshingThumb ||
+      isUploadingThumb
+    ) {
+      return;
+    }
+    setIsRefreshingThumb(true);
+    try {
+      const res = await fetch('/api/videos/refresh-fb-thumbnail', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ seriesTitle: activeSeriesName }),
+      });
+      const payload = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        thumbnailUrl?: string;
+        updatedCount?: number;
+        error?: string;
+      };
+      if (!res.ok || !payload.thumbnailUrl) {
+        toast.error(
+          payload.error || 'Không thể lấy lại ảnh bìa mới từ Facebook.',
+        );
+        return;
+      }
+      applyNewSeriesThumbnailLocally(activeSeriesName, payload.thumbnailUrl);
+      toast.success(
+        `Đã khôi phục ảnh bìa vĩnh viễn cho "${activeSeriesName}" (${payload.updatedCount ?? activeSeriesVideos.length} tập)!`,
+      );
+    } catch {
+      toast.error('Lỗi kết nối khi lấy lại ảnh bìa từ Facebook.');
+    } finally {
+      setIsRefreshingThumb(false);
+    }
+  };
+
+  const handleBulkRefreshBrokenThumbnails = async () => {
+    if (brokenThumbSeriesList.length === 0 || bulkThumbProgress) return;
+    const total = brokenThumbSeriesList.length;
+    let successCount = 0;
+    setBulkThumbProgress({ current: 0, total });
+
+    try {
+      for (let i = 0; i < total; i += 1) {
+        const seriesTitle = brokenThumbSeriesList[i];
+        setBulkThumbProgress({ current: i + 1, total });
+        try {
+          const res = await fetch('/api/videos/refresh-fb-thumbnail', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ seriesTitle }),
+          });
+          const payload = (await res.json().catch(() => ({}))) as {
+            ok?: boolean;
+            thumbnailUrl?: string;
+          };
+          if (res.ok && payload.thumbnailUrl) {
+            applyNewSeriesThumbnailLocally(seriesTitle, payload.thumbnailUrl);
+            successCount += 1;
+          }
+        } catch {
+          // Tiếp tục bộ kế tiếp nếu 1 bộ lỗi mạng
+        }
+      }
+
+      if (successCount > 0) {
+        toast.success(
+          `Đã khôi phục vĩnh viễn ${successCount}/${total} bộ phim sang Supabase Storage!`,
+        );
+      } else {
+        toast.warning(
+          'Facebook không trả về ảnh bìa mới cho các bộ đang lỗi — bạn có thể dán ảnh (Ctrl + V) hoặc bấm "Tải ảnh lên".',
+        );
+      }
+    } finally {
+      setBulkThumbProgress(null);
+    }
+  };
+
+  const handleUploadThumbnailFile = async (file: File) => {
+    if (
+      !activeSeriesName ||
+      activeSeriesName === UNGROUPED_SERIES_KEY ||
+      isUploadingThumb
+    ) {
+      return;
+    }
+    if (!/^image\/(jpeg|jpg|png|webp)$/i.test(file.type || '')) {
+      toast.error('Chỉ hỗ trợ ảnh định dạng .jpg, .png hoặc .webp.');
+      return;
+    }
+    setIsUploadingThumb(true);
+    try {
+      const formData = new FormData();
+      formData.append('seriesTitle', activeSeriesName);
+      formData.append('file', file);
+
+      const res = await fetch('/api/videos/refresh-fb-thumbnail', {
+        method: 'POST',
+        body: formData,
+      });
+      const payload = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        thumbnailUrl?: string;
+        updatedCount?: number;
+        error?: string;
+      };
+      if (!res.ok || !payload.thumbnailUrl) {
+        toast.error(payload.error || 'Không thể tải ảnh bìa lên máy chủ.');
+        return;
+      }
+      applyNewSeriesThumbnailLocally(activeSeriesName, payload.thumbnailUrl);
+      toast.success(
+        `Đã tải & lưu vĩnh viễn ảnh bìa cho "${activeSeriesName}" (${payload.updatedCount ?? activeSeriesVideos.length} tập)!`,
+      );
+    } catch {
+      toast.error('Lỗi kết nối khi tải ảnh bìa lên Supabase Storage.');
+    } finally {
+      setIsUploadingThumb(false);
+      if (thumbFileInputRef.current) {
+        thumbFileInputRef.current.value = '';
+      }
+    }
+  };
+
+  const handleThumbnailPaste = (e: React.ClipboardEvent) => {
+    const items = Array.from(e.clipboardData?.items ?? []);
+    const imgItem = items.find((it) => it.type.startsWith('image/'));
+    if (!imgItem) return;
+    const file = imgItem.getAsFile();
+    if (!file) return;
+    e.preventDefault();
+    void handleUploadThumbnailFile(file);
+  };
+
   const handleRescanMetadata = async () => {
     if (isRescanning) return;
     setIsRescanning(true);
@@ -679,6 +880,30 @@ export function FacebookSeriesOrganizer({
             >
               <Radio className="mr-1.5 size-3.5 text-amber-500" />
               <span>Radar Tập Mới ({radarItems.length})</span>
+            </Button>
+
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => void handleBulkRefreshBrokenThumbnails()}
+              disabled={
+                brokenThumbSeriesList.length === 0 ||
+                Boolean(bulkThumbProgress) ||
+                isRescanning
+              }
+              title="Tự động tải lại ảnh bìa mới nhất từ Facebook và lưu vĩnh viễn lên Supabase Storage cho mọi bộ đang dùng link tạm fbcdn.net hoặc thiếu ảnh"
+              className="h-9 rounded-xl border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 text-xs font-medium text-[var(--text-primary)] hover:bg-[var(--bg-elevated)] cursor-pointer"
+            >
+              <RefreshCw
+                className={`mr-1.5 size-3.5 text-emerald-500 ${
+                  bulkThumbProgress ? 'animate-spin' : ''
+                }`}
+              />
+              <span>
+                {bulkThumbProgress
+                  ? `Đang khôi phục (${bulkThumbProgress.current}/${bulkThumbProgress.total})...`
+                  : `Khôi phục ảnh bị lỗi (${brokenThumbSeriesList.length})`}
+              </span>
             </Button>
 
             <Button
@@ -1066,19 +1291,70 @@ export function FacebookSeriesOrganizer({
                     />
                   </div>
 
-                  <div className="sm:col-span-6">
-                    <label className="mb-1 flex items-center gap-1 text-[11px] font-medium text-[var(--text-secondary)]">
-                      <ImageIcon className="size-3" />
-                      <span>URL ảnh bìa (tùy chọn)</span>
+                  <div
+                    className="sm:col-span-6"
+                    onPaste={handleThumbnailPaste}
+                  >
+                    <label className="mb-1 flex items-center justify-between gap-1 text-[11px] font-medium text-[var(--text-secondary)]">
+                      <span className="inline-flex items-center gap-1">
+                        <ImageIcon className="size-3" />
+                        <span>URL ảnh bìa (hỗ trợ Ctrl+V dán ảnh)</span>
+                      </span>
                     </label>
-                    <Input
-                      value={activeThumbnail}
-                      onChange={(e) =>
-                        handleSeriesThumbnailChange(e.target.value)
-                      }
-                      placeholder="https://..."
-                      className="h-8 rounded-lg border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-primary)]"
-                    />
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <Input
+                        value={activeThumbnail}
+                        onChange={(e) =>
+                          handleSeriesThumbnailChange(e.target.value)
+                        }
+                        placeholder="https://... hoặc bấm Ctrl+V dán ảnh"
+                        className="h-8 min-w-[140px] flex-1 rounded-lg border-[var(--border-subtle)] bg-[var(--bg-surface)] text-xs text-[var(--text-primary)]"
+                      />
+                      <button
+                        type="button"
+                        disabled={
+                          isRefreshingThumb ||
+                          isUploadingThumb ||
+                          activeSeriesName === UNGROUPED_SERIES_KEY
+                        }
+                        onClick={() => void handleRefreshActiveThumbnail()}
+                        title="Lấy lại ảnh bìa mới nhất từ Facebook và lưu vĩnh viễn lên Supabase Storage"
+                        className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-blue-500/40 bg-blue-500/10 px-2 text-[11px] font-semibold text-blue-500 transition-colors hover:bg-blue-500/20 disabled:opacity-50 dark:text-blue-300 cursor-pointer"
+                      >
+                        <RefreshCw
+                          className={`size-3 ${isRefreshingThumb ? 'animate-spin' : ''}`}
+                        />
+                        <span>Lấy lại từ FB</span>
+                      </button>
+                      <input
+                        ref={thumbFileInputRef}
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0];
+                          if (f) void handleUploadThumbnailFile(f);
+                        }}
+                      />
+                      <button
+                        type="button"
+                        disabled={
+                          isUploadingThumb ||
+                          isRefreshingThumb ||
+                          activeSeriesName === UNGROUPED_SERIES_KEY
+                        }
+                        onClick={() => thumbFileInputRef.current?.click()}
+                        title="Tải ảnh bìa từ máy (.jpg, .png, .webp) lên Supabase Storage"
+                        className="inline-flex h-8 shrink-0 items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2 text-[11px] font-semibold text-emerald-600 transition-colors hover:bg-emerald-500/20 disabled:opacity-50 dark:text-emerald-300 cursor-pointer"
+                      >
+                        {isUploadingThumb ? (
+                          <Loader2 className="size-3 animate-spin" />
+                        ) : (
+                          <Upload className="size-3" />
+                        )}
+                        <span>Tải ảnh lên</span>
+                      </button>
+                    </div>
                   </div>
 
                   <div className="sm:col-span-6">

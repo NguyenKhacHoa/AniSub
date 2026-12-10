@@ -1176,36 +1176,51 @@ export function TheaterStage({
                 </div>
               )}
 
-              {/* Cụm chọn & khóa Tốc độ phát */}
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-secondary)]">
-                  <Gauge className="size-3.5 text-[var(--accent-primary)]" />
-                  <span className="hidden sm:inline">Tốc độ:</span>
-                </span>
-                <div
-                  role="group"
-                  aria-label="Khóa tốc độ phát video"
-                  className="inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5"
+              {/* Cụm chọn & khóa Tốc độ phát (YouTube) hoặc Gợi ý đổi tốc độ trên khung Facebook (Cross-Origin Iframe) */}
+              {isFacebookVideo ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    toast.info(
+                      'Trình phát Facebook khóa điều khiển tốc độ từ bên ngoài — hãy bấm biểu tượng bánh răng ⚙️ ở góc dưới khung video để chọn 1.25x / 1.5x / 2x.',
+                    )
+                  }
+                  title="Trình phát Facebook khóa điều khiển tốc độ từ bên ngoài — hãy bấm biểu tượng bánh răng ⚙️ trên khung video để chọn 1.25x / 1.5x / 2x"
+                  className="inline-flex min-h-7 items-center gap-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 text-left text-[11px] font-medium text-amber-600 transition-colors hover:bg-amber-500/15 dark:text-amber-300 cursor-pointer"
                 >
-                  {PLAYBACK_RATES.map((rate) => {
-                    const active = playbackRate === rate;
-                    return (
-                      <button
-                        key={rate}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => handleSelectPlaybackRate(rate)}
-                        className={`h-6 rounded-md px-2 text-[11px] font-semibold tabular-nums transition-colors cursor-pointer ${active
-                          ? 'bg-[var(--accent-primary)] text-[var(--accent-foreground)]'
-                          : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                          }`}
-                      >
-                        {rate}x
-                      </button>
-                    );
-                  })}
+                  <span>⚡ Tua nhanh: Bấm ⚙️ Cài đặt ở góc dưới video FB</span>
+                </button>
+              ) : (
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-secondary)]">
+                    <Gauge className="size-3.5 text-[var(--accent-primary)]" />
+                    <span className="hidden sm:inline">Tốc độ:</span>
+                  </span>
+                  <div
+                    role="group"
+                    aria-label="Khóa tốc độ phát video"
+                    className="inline-flex items-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-0.5"
+                  >
+                    {PLAYBACK_RATES.map((rate) => {
+                      const active = playbackRate === rate;
+                      return (
+                        <button
+                          key={rate}
+                          type="button"
+                          aria-pressed={active}
+                          onClick={() => handleSelectPlaybackRate(rate)}
+                          className={`h-6 rounded-md px-2 text-[11px] font-semibold tabular-nums transition-colors cursor-pointer ${active
+                            ? 'bg-[var(--accent-primary)] text-[var(--accent-foreground)]'
+                            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                            }`}
+                        >
+                          {rate}x
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
 
             {/* Khung cài đặt gọn Auto-Skip Intro/Outro theo bộ phim */}

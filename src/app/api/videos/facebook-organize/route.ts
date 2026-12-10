@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { createAdminClient } from '@/lib/supabase/server';
-import { verifyAdminUser } from '@/lib/auth/whitelist';
+import { requireAdmin } from '@/lib/auth/require-admin';
+import { sanitizePlainText } from '@/lib/security';
 import {
   cleanSeriesTitleFromMetadata,
   matchExistingSeriesTitle,
@@ -162,11 +163,12 @@ export function regroupAndDedupeFacebookRows(rows: RawFacebookOrganizeRow[]): {
  * Quét lại thông tin & Gom nhóm lại toàn bộ video Facebook của user trực tiếp từ cột `title` gốc,
  * tự động dọn sạch các bản ghi trùng URL và kế thừa ảnh bìa giữa các tập cùng bộ.
  */
-export async function POST() {
-  const auth = await verifyAdminUser();
-  if (!auth.allowed || !auth.userId) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+export async function POST(request: Request) {
+  const adminGuard = await requireAdmin(request);
+  if (!adminGuard.ok) {
+    return adminGuard.response;
   }
+  const auth = { userId: adminGuard.userId };
 
   const admin = createAdminClient();
   const { data: fbRows, error: fetchErr } = await admin
@@ -332,10 +334,11 @@ export interface FacebookSeriesBatchUpdate {
  * - Hỗ trợ `updates` chi tiết từng tập (chạy song song theo lô 10 tập/lần).
  */
 export async function PATCH(request: Request) {
-  const auth = await verifyAdminUser();
-  if (!auth.allowed || !auth.userId) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  const adminGuard = await requireAdmin(request);
+  if (!adminGuard.ok) {
+    return adminGuard.response;
   }
+  const auth = { userId: adminGuard.userId };
 
   let body: {
     updates?: FacebookOrganizeUpdateItem[];
@@ -385,6 +388,47 @@ export async function PATCH(request: Request) {
       { error: 'Không có thay đổi nào để lưu.' },
       { status: 400 },
     );
+  }
+
+  const cleanSeriesName =
+    body.seriesName !== undefined
+      ? sanitizePlainText(body.seriesName, 200) || null
+      : undefined;
+  const cleanChannelTitle =
+    body.channelTitle !== undefined
+      ? sanitizePlainText(body.channelTitle, 100) || null
+      : undefined;
+  if (cleanSeriesName !== undefined) body.seriesName = cleanSeriesName;
+  if (cleanChannelTitle !== undefined) body.channelTitle = cleanChannelTitle;
+  if (Array.isArray(body.seriesUpdates)) {
+    body.seriesUpdates = body.seriesUpdates.map((su) => ({
+      ...su,
+      seriesName:
+        su.seriesName !== undefined
+          ? sanitizePlainText(su.seriesName, 200) || null
+          : undefined,
+      channelTitle:
+        su.channelTitle !== undefined
+          ? sanitizePlainText(su.channelTitle, 100) || null
+          : undefined,
+    }));
+  }
+  if (Array.isArray(body.updates)) {
+    body.updates = body.updates.map((u) => ({
+      ...u,
+      seriesName:
+        u.seriesName !== undefined
+          ? sanitizePlainText(u.seriesName, 200) || null
+          : undefined,
+      episodeLabel:
+        u.episodeLabel !== undefined
+          ? sanitizePlainText(u.episodeLabel, 60) || null
+          : undefined,
+      channelTitle:
+        u.channelTitle !== undefined
+          ? sanitizePlainText(u.channelTitle, 100) || null
+          : undefined,
+    }));
   }
 
   const admin = createAdminClient();
@@ -720,10 +764,11 @@ export async function PATCH(request: Request) {
  * (`source_platform = 'facebook'` và `imported_by_user_id = auth.userId`) và xác minh số dòng đã xóa bằng `.select('video_id')`.
  */
 export async function DELETE(request: Request) {
-  const auth = await verifyAdminUser();
-  if (!auth.allowed || !auth.userId) {
-    return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  const adminGuard = await requireAdmin(request);
+  if (!adminGuard.ok) {
+    return adminGuard.response;
   }
+  const auth = { userId: adminGuard.userId };
 
   let body: { videoIds?: string[] };
   try {

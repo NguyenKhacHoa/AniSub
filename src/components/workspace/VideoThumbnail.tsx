@@ -99,6 +99,7 @@ export const VideoThumbnail = React.memo(function VideoThumbnail({
       alt={alt}
       loading="lazy"
       decoding="async"
+      referrerPolicy="no-referrer"
       className={`absolute inset-0 size-full ${className}`}
       onError={advanceToFallback}
       onLoad={(e) => {

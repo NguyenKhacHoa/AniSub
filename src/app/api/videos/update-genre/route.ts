@@ -51,7 +51,7 @@ export async function POST(request: Request) {
   // 1. Lấy thông tin video gốc để xác định kênh và seriesKey
   const { data: targetVideo, error: targetErr } = await admin
     .from('videos')
-    .select('video_id, channel_id, title, series_name')
+    .select('video_id, channel_id, title, series_name, source_platform')
     .eq('video_id', videoId)
     .maybeSingle();
 
@@ -59,6 +59,18 @@ export async function POST(request: Request) {
     return NextResponse.json(
       { error: 'Không tìm thấy video cần cập nhật.' },
       { status: 404 },
+    );
+  }
+
+  // Khóa chặt phân quyền: chỉ Admin mới được đổi thể loại video thuộc Kho Phim FB dùng chung
+  if (
+    (targetVideo.source_platform === 'facebook' ||
+      targetVideo.video_id.startsWith('fb_')) &&
+    !auth.isAdmin
+  ) {
+    return NextResponse.json(
+      { error: 'Chỉ Quản trị viên (Admin) mới có quyền chỉnh sửa Kho Phim FB.' },
+      { status: 403 },
     );
   }
 
